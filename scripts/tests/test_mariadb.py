@@ -3,12 +3,12 @@
 THIS CHART'S FIRST CONTENT ASSERTIONS. Until this file it was covered by `helm lint
 --strict` alone, which reads syntax and asserts nothing about what renders.
 
-WHAT MOVED AND WHY IT MOVED HERE. `yadgarhq/deploy`'s `infra/databases/skeleton-db.yaml`
+WHAT MOVED AND WHY IT MOVED HERE. `yadgarhq/deploy`'s `infra/databases/wiki-db.yaml`
 is a hand-written MariaDB CR under an Argo Application, so an adopter who installs
 this chart gets the pod and no engine for it to talk to. ADR-0752 put the shared
 platform layer in `yadgarhq/platform` and kept this object OUT of it, in one
 sentence: "an object that exactly one module consumes does NOT go here. The three
-MariaDB CRs belong to `iam-db`, `project-db` and `skeleton-db` behind `database.create`."
+MariaDB CRs belong to `iam-db`, `project-db` and `wiki-db` behind `database.create`."
 This instance has exactly one consumer — the Deployment rendered beside it — and no
 invariant spanning its siblings, so it belongs here.
 
@@ -21,14 +21,14 @@ therefore asserted to be UNCHANGED by this whole change, against a literal count
 THE FALSE-GREEN THIS FILE IS WRITTEN AGAINST. The question "does this chart create
 the engine the pod dials" has exactly one admissible haystack: the RENDERED OBJECTS.
 Not a comment, not a values key read twice, not a substring of the rendered YAML —
-a `yaml.dump(...)` substring search answers "the text `skeleton-db-mariadb` appears
+a `yaml.dump(...)` substring search answers "the text `wiki-db-mariadb` appears
 somewhere", which is true of the Deployment's own env var and of any comment, and
 stays true after the CR's name is changed to something else entirely. So every
 equality below reads ONE RENDERED OBJECT AGAINST ANOTHER: the MariaDB CR's own
 fields against the values the Deployment's OWN container actually carries. Neither
 side is read from `values.yaml`, so no edit to `values.yaml` can make both sides
 agree while the install is broken — which is precisely the failure
-`deploy/infra/databases/skeleton-db.yaml`'s "THE NAMES ARE A CONTRACT WITH THE CONSUMER"
+`deploy/infra/databases/wiki-db.yaml`'s "THE NAMES ARE A CONTRACT WITH THE CONSUMER"
 comment describes, where a wrong key mounts a Secret whose file the service cannot
 find and the symptom is a connection error rather than a missing file.
 
@@ -175,7 +175,7 @@ def mounted_password_secret(deployment: dict) -> tuple[str, str]:
     its BASENAME is the key inside that Secret. So the pair returned here is what the
     process will actually open, and comparing the CR against it is comparing the
     engine's credential with the file the service opens — which is the failure
-    `deploy/infra/databases/skeleton-db.yaml` records having met.
+    `deploy/infra/databases/wiki-db.yaml` records having met.
     """
     (container,) = deployment["spec"]["template"]["spec"]["containers"]
     path = Path(container_environment(deployment)[DB_PASSWORD_FILE])

@@ -19,7 +19,7 @@ use yadgar_store::migrate::LockOptions;
 use yadgar_store::pool::PoolConfig;
 use yadgar_store::{migrate, probe};
 
-use yadgar_skeleton_db::{boot, rotate, schema};
+use yadgar_wiki_db::{boot, rotate, schema};
 
 /// What this module needs of its engine (D69). Addressed, not ranked — so no
 /// vector search and no full-text (D10). Requiring either would make this module
@@ -151,7 +151,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         rotation_poll_secs = schedule.poll().as_secs(),
         rotation_splay_max_secs = schedule.splay_max().as_secs(),
         drain_budget_secs = DRAIN_BUDGET.as_secs(),
-        "skeleton-db listening"
+        "wiki-db listening"
     );
 
     // THE SERVER IS SPAWNED WITH A ONESHOT AS ITS SHUTDOWN FUTURE, and the wait
@@ -159,7 +159,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // is REQUESTED; a `timeout` wrapped round the serving future itself would fix
     // its deadline at boot and end the process a few seconds later on every boot,
     // having asked nothing to stop.
-    // THE MODULE'S SERVICES GO HERE. The skeleton serves no RPC: it has no
+    // THE MODULE'S SERVICES GO HERE. The wiki serves no RPC: it has no
     // proto yet. Add the generated server to `routes` (for example
     // `routes.add_service(FooDbServiceServer::new(FooDb::new(pool)))`) and hand
     // it `pool`. Until then the pool is held for the life of the server and
@@ -287,7 +287,7 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error>> {
     // `ObsoleteRequireTls` on the operator's terminal instead of the paragraph
     // saying which key to set instead. Every refusal in `boot` is written as a
     // sentence for somebody reading a crash loop, and Debug threw all of them
-    // away. `skeleton` has stringified for the same reason since its own transport
+    // away. `wiki` has stringified for the same reason since its own transport
     // landed.
     let config = boot::pool_config(|key| std::env::var(key).ok()).map_err(|e| e.to_string())?;
     // The migration lock's wait, read beside the pool's knobs (ledger 814,
@@ -456,19 +456,19 @@ mod tests {
     /// with a compiled-in default still in place behind the read.
     #[test]
     fn a_set_value_is_returned_verbatim() {
-        std::env::set_var("YADGAR_TEST_SKELETON_DB_PRESENT", "0.0.0.0:50051");
+        std::env::set_var("YADGAR_TEST_WIKI_DB_PRESENT", "0.0.0.0:50051");
         assert_eq!(
-            env_required("YADGAR_TEST_SKELETON_DB_PRESENT").as_deref(),
+            env_required("YADGAR_TEST_WIKI_DB_PRESENT").as_deref(),
             Ok("0.0.0.0:50051")
         );
     }
 
     #[test]
     fn an_absent_knob_refuses_and_names_itself() {
-        std::env::remove_var("YADGAR_TEST_SKELETON_DB_ABSENT");
-        let err = env_required("YADGAR_TEST_SKELETON_DB_ABSENT").unwrap_err();
+        std::env::remove_var("YADGAR_TEST_WIKI_DB_ABSENT");
+        let err = env_required("YADGAR_TEST_WIKI_DB_ABSENT").unwrap_err();
         assert!(
-            err.contains("YADGAR_TEST_SKELETON_DB_ABSENT"),
+            err.contains("YADGAR_TEST_WIKI_DB_ABSENT"),
             "the refusal must name the knob, got: {err}"
         );
         assert!(err.contains("NOT SET"), "got: {err}");
@@ -481,14 +481,14 @@ mod tests {
     /// asserted to DIFFER rather than merely to exist.
     #[test]
     fn an_empty_knob_refuses_with_its_own_message() {
-        std::env::set_var("YADGAR_TEST_SKELETON_DB_EMPTY", "");
-        std::env::remove_var("YADGAR_TEST_SKELETON_DB_EMPTY_ABSENT");
-        let empty = env_required("YADGAR_TEST_SKELETON_DB_EMPTY").unwrap_err();
-        let absent = env_required("YADGAR_TEST_SKELETON_DB_EMPTY_ABSENT").unwrap_err();
+        std::env::set_var("YADGAR_TEST_WIKI_DB_EMPTY", "");
+        std::env::remove_var("YADGAR_TEST_WIKI_DB_EMPTY_ABSENT");
+        let empty = env_required("YADGAR_TEST_WIKI_DB_EMPTY").unwrap_err();
+        let absent = env_required("YADGAR_TEST_WIKI_DB_EMPTY_ABSENT").unwrap_err();
         assert!(empty.contains("set but EMPTY"), "got: {empty}");
         assert!(
-            empty.replace("YADGAR_TEST_SKELETON_DB_EMPTY", "K")
-                != absent.replace("YADGAR_TEST_SKELETON_DB_EMPTY_ABSENT", "K"),
+            empty.replace("YADGAR_TEST_WIKI_DB_EMPTY", "K")
+                != absent.replace("YADGAR_TEST_WIKI_DB_EMPTY_ABSENT", "K"),
             "empty and absent must not share one message"
         );
     }

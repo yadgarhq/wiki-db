@@ -38,7 +38,7 @@ CI_VALUES = CHART / "ci" / "values.yaml"
 # it at 13, below the lowest request timeout ANY caller can set on its dial
 # client (`yadgar_dial::min_request_timeout()`, 14s; ADR-1006's default for the
 # caller's chart is 14 too) — this process never dials out, so the budget it has to stay under
-# is the caller's (`skeleton`'s), not its own — so a stalled acquire always
+# is the caller's (`wiki`'s), not its own — so a stalled acquire always
 # surfaces as THIS pool's error before the caller gives up (see
 # `tests/chart_request_deadline.rs`, the Rust half of that pin).
 KNOBS = [

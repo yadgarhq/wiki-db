@@ -3,8 +3,8 @@
 //!
 //! Card C-DB2 (ADR-0837) moved the acquire wait out of `yadgar-store` and into
 //! this chart. ADR-1006 then ruled that the timeout chain shrinks inward: each
-//! hop's timeout is strictly below its caller's. `skeleton` reaches this module
-//! over `yadgar-dial`, and its request timeout is a chart value in `skeleton`'s
+//! hop's timeout is strictly below its caller's. `wiki` reaches this module
+//! over `yadgar-dial`, and its request timeout is a chart value in `wiki`'s
 //! chart (ADR-0925 Q-C1, ADR-1006 default 14s), which this chart cannot read. The
 //! lowest value dial accepts for it is `min_request_timeout()`, also 14s. So
 //! the bound here is `1..13` and the shipped value is 12: below every
@@ -109,7 +109,7 @@ fn schema_u64(key: &str, field: &str) -> u64 {
 fn the_acquire_timeout_bound_and_the_shipped_value_both_stay_below_the_callers_own_request_deadline(
 ) {
     // THE LITERAL FIRST (ADR-1006). The caller's request timeout is a chart
-    // value in the CALLER's chart (`skeleton`'s), which this chart cannot read.
+    // value in the CALLER's chart (`wiki`'s), which this chart cannot read.
     // What it can read is the lowest value any caller can set:
     // `yadgar_dial::min_request_timeout()`, one second above keepalive
     // detection, and also the caller's ADR-1006 default. An acquire wait below

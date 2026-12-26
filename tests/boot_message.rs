@@ -15,7 +15,7 @@ use std::process::Command;
 /// Run the real binary with exactly `vars` in its environment, and return what
 /// it printed to stderr. It must exit non-zero: these are all refusals.
 fn refusal(vars: &[(&str, &str)]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_yadgar-skeleton-db"))
+    let out = Command::new(env!("CARGO_BIN_EXE_yadgar-wiki-db"))
         .env_clear()
         .envs(vars.iter().copied())
         .output()
@@ -88,8 +88,8 @@ fn an_unset_db_engine_operator_reserve_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
         ("DB_PORT", "13306"),
-        ("DB_NAME", "skeleton_fixture"),
-        ("DB_USER", "skeleton_fixture_user"),
+        ("DB_NAME", "wiki_fixture"),
+        ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
         ("DB_ENGINE_MAX_CONNECTIONS", "200"),
@@ -112,8 +112,8 @@ fn a_malformed_db_acquire_timeout_seconds_names_the_variable_and_the_chart_key()
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
         ("DB_PORT", "13306"),
-        ("DB_NAME", "skeleton_fixture"),
-        ("DB_USER", "skeleton_fixture_user"),
+        ("DB_NAME", "wiki_fixture"),
+        ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
         ("DB_ENGINE_MAX_CONNECTIONS", "200"),
@@ -147,8 +147,8 @@ fn an_unset_listen_tls_enabled_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
         ("DB_PORT", "13306"),
-        ("DB_NAME", "skeleton_fixture"),
-        ("DB_USER", "skeleton_fixture_user"),
+        ("DB_NAME", "wiki_fixture"),
+        ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
         ("DB_ENGINE_MAX_CONNECTIONS", "200"),
@@ -179,8 +179,8 @@ fn an_unset_listen_tls_client_auth_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
         ("DB_PORT", "13306"),
-        ("DB_NAME", "skeleton_fixture"),
-        ("DB_USER", "skeleton_fixture_user"),
+        ("DB_NAME", "wiki_fixture"),
+        ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
         ("DB_ENGINE_MAX_CONNECTIONS", "200"),
@@ -218,8 +218,8 @@ fn an_unusable_migration_lock_wait_is_refused_naming_the_variable_and_the_chart_
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
         ("DB_PORT", "13306"),
-        ("DB_NAME", "skeleton_fixture"),
-        ("DB_USER", "skeleton_fixture_user"),
+        ("DB_NAME", "wiki_fixture"),
+        ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
         ("DB_ENGINE_MAX_CONNECTIONS", "200"),
@@ -253,8 +253,8 @@ fn an_unset_listen_max_concurrent_streams_names_the_variable_and_the_chart_key()
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
         ("DB_PORT", "13306"),
-        ("DB_NAME", "skeleton_fixture"),
-        ("DB_USER", "skeleton_fixture_user"),
+        ("DB_NAME", "wiki_fixture"),
+        ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
         ("DB_ENGINE_MAX_CONNECTIONS", "200"),

@@ -1,10 +1,10 @@
-# skeleton-db
+# wiki-db
 
 **This is `yadgarhq/module-template-db`, a GitHub template repository.** It
-holds the skeleton of a **`-db` twin**: the only writer of its store. It has
+holds the wiki of a **`-db` twin**: the only writer of its store. It has
 boot (probe, migrate, then listen, D69), required knobs, serving TLS, the drain
 on SIGTERM, the certificate rotation watch, and a chart with its MariaDB. It
-holds no domain code, no migration, and serves no RPC. Its twin, the skeleton
+holds no domain code, no migration, and serves no RPC. Its twin, the wiki
 of a logic module, is
 [`yadgarhq/module-template`](https://github.com/yadgarhq/module-template). It
 is copied from `yadgarhq/task-db`, with task-db's domain code removed
@@ -37,30 +37,30 @@ git clone git@github.com:yadgarhq/<module>.git /tmp/<module> && cd /tmp/<module>
 pre-commit install --install-hooks
 ```
 
-### 2. Rename the skeleton token
+### 2. Rename the wiki token
 
-The word `skeleton` is the placeholder for the module name. It occurs in
+The word `wiki` is the placeholder for the module name. It occurs in
 five spellings. Set each spelling of the new name, then run the block in the
 repository root. The block applies the replacements in this order, because
-`skeleton` is part of every other spelling.
+`wiki` is part of every other spelling.
 
-| token        | meaning                                        | example for `agent-prompt` |
-| ------------ | ---------------------------------------------- | -------------------------- |
-| `skeletonDb` | the chart key of the `-db` twin (camel case)   | `agentPromptDb`            |
-| `SkeletonDb` | a Rust type or proto service name (Pascal)     | `AgentPromptDb`            |
-| `SKELETON`   | an environment variable prefix                 | `AGENT_PROMPT`             |
-| `skeleton_`  | a Rust identifier, crate path or database name | `agent_prompt_`            |
-| `skeleton`   | the module, crate, chart and Service name      | `agent-prompt`             |
+| token    | meaning                                        | example for `agent-prompt` |
+| -------- | ---------------------------------------------- | -------------------------- |
+| `wikiDb` | the chart key of the `-db` twin (camel case)   | `agentPromptDb`            |
+| `WikiDb` | a Rust type or proto service name (Pascal)     | `AgentPromptDb`            |
+| `WIKI`   | an environment variable prefix                 | `AGENT_PROMPT`             |
+| `wiki_`  | a Rust identifier, crate path or database name | `agent_prompt_`            |
+| `wiki`   | the module, crate, chart and Service name      | `agent-prompt`             |
 
 ```bash
 kebab=agent-prompt snake=agent_prompt upper=AGENT_PROMPT camel=agentPrompt pascal=AgentPrompt
 git ls-files -z | xargs -0 sed -i \
-  -e "s/skeletonDb/${camel}Db/g" -e "s/SkeletonDb/${pascal}Db/g" \
-  -e "s/SKELETON/${upper}/g" \
-  -e "s/skeleton_/${snake}_/g" -e "s/_skeleton/_${snake}/g" \
-  -e "s/skeleton/${kebab}/g"
-git ls-files | grep -ci skeleton   # expect 0 file names
-git grep -ci skeleton               # expect no output
+  -e "s/wikiDb/${camel}Db/g" -e "s/WikiDb/${pascal}Db/g" \
+  -e "s/WIKI/${upper}/g" \
+  -e "s/wiki_/${snake}_/g" -e "s/_wiki/_${snake}/g" \
+  -e "s/wiki/${kebab}/g"
+git ls-files | grep -ci wiki   # expect 0 file names
+git grep -ci wiki               # expect no output
 ```
 
 Then make the tree green again:
@@ -129,7 +129,7 @@ to boot on an engine that serves it perfectly well.
 
 ## Installing
 
-Install skeleton-db from the published OCI chart: `helm install skeleton-db oci://ghcr.io/yadgarhq/charts/skeleton-db --version <version>`. The release pins that chart to the image digest.
+Install wiki-db from the published OCI chart: `helm install wiki-db oci://ghcr.io/yadgarhq/charts/wiki-db --version <version>`. The release pins that chart to the image digest.
 
 A checkout of `chart/` renders `image.tag: latest`, a moving tag. Use a checkout for development only.
 
@@ -155,7 +155,7 @@ this repository's dependency was in before D69.
 | variable                                                        | required? — and what the chart renders                                                        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER`                   | required — from `database.host` / `.port` / `.name` / `.user`                                 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `DB_PASSWORD_FILE`                                              | required — `/var/run/secrets/skeleton-db/password`                                            | a mounted Secret the operator issued (D58) — never an env var                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `DB_PASSWORD_FILE`                                              | required — `/var/run/secrets/wiki-db/password`                                                | a mounted Secret the operator issued (D58) — never an env var                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `DB_MAX_CONNECTIONS` / `REPLICAS` / `DB_ENGINE_MAX_CONNECTIONS` | required — from `database.maxConnections`, the replica count, `database.engineMaxConnections` | the product is checked at boot and refused if it would exhaust the engine (D4)                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `DB_MIGRATION_LOCK_TIMEOUT_SECONDS`                             | required — from `database.migrationLockTimeoutSeconds`                                        | seconds a replica waits for another replica's migration lock; range 1..590 (`chart/values.schema.json`). Absent, empty, not a whole number or below 1 refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                           |
 | `DB_ACQUIRE_TIMEOUT_SECONDS`                                    | required — from `database.acquireTimeoutSeconds`                                              | seconds the pool waits for a free connection; range 1..13, kept below the caller's 14s request timeout (ADR-1006). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                          |

@@ -1,8 +1,8 @@
 //! THE EXIT CHAIN, held at the binary (ledger 748): the two ways a running
-//! `skeleton-db` is asked to stop both end in a drain and exit code 0.
+//! `wiki-db` is asked to stop both end in a drain and exit code 0.
 //!
 //! COPIED FROM `yadgarhq/project-db`'s own `tests/exit_chain.rs` (its C-DB1
-//! unit, #54), not from `yadgarhq/skeleton`'s: `project-db` is the sibling `-db`
+//! unit, #54), not from `yadgarhq/wiki`'s: `project-db` is the sibling `-db`
 //! twin whose `rotate::watch_set` is the SAME shape this repository's is
 //! (listener TLS, the database credential, `database.sslCaSecret`'s
 //! authority, and the mounted schedule document — see `src/rotate.rs`), and
@@ -11,8 +11,8 @@
 //!
 //! **IN-FLIGHT CANARY.** This file does not see an in-flight call finishing.
 //! The one binary test that holds a call across SIGTERM and asserts the caller
-//! gets its answer is `yadgarhq/skeleton`'s `sigterm_lets_an_in_flight_call_finish`
-//! (skeleton#87, merged; yaadgaar #318). It is the single canary, and it is not
+//! gets its answer is `yadgarhq/wiki`'s `sigterm_lets_an_in_flight_call_finish`
+//! (wiki#87, merged; yaadgaar #318). It is the single canary, and it is not
 //! copied here.
 //!
 //! The library tests prove the parts — `yadgar-lifecycle` that a signal
@@ -40,7 +40,7 @@
 //! design and `Drain::Finished(Err)` exits 1 either way, so nothing about
 //! the drain's own outcome moves the code this file asserts.
 //!
-//! **A REAL ENGINE IS NEEDED**, unlike `skeleton`'s own copy of this file: D7's
+//! **A REAL ENGINE IS NEEDED**, unlike `wiki`'s own copy of this file: D7's
 //! capability probe and the migration both run before `main` ever listens,
 //! so `wait_until_listening` only returns once both have succeeded against
 //! [`support::dsn`]'s engine — the same one every other integration test in
@@ -61,7 +61,7 @@ use yadgar_lifecycle::DRAIN_BUDGET;
 /// shared name would race two cases against one schema (same argument
 /// `World::fresh` makes).
 async fn cleartext_env(unique: &str, root: &std::path::Path) -> Vec<(String, String)> {
-    let db_name = format!("yadgar_skeleton_db_exit_chain_{unique}");
+    let db_name = format!("yadgar_wiki_db_exit_chain_{unique}");
     fresh_boot_database(&db_name).await;
     support::boot_cleartext_env(&db_name, &root.join("db-password"))
 }
@@ -75,11 +75,11 @@ async fn cleartext_env(unique: &str, root: &std::path::Path) -> Vec<(String, Str
 async fn sigterm_drains_and_exits_zero() {
     let root = tempfile_dir("sigterm");
     let env = cleartext_env("sigterm", &root).await;
-    let mut skeleton_db = Booted::start(&env);
-    skeleton_db.wait_until_listening();
+    let mut wiki_db = Booted::start(&env);
+    wiki_db.wait_until_listening();
 
-    skeleton_db.terminate();
-    let status = skeleton_db.wait_for_exit("after SIGTERM", DRAIN_BUDGET + MARGIN);
+    wiki_db.terminate();
+    let status = wiki_db.wait_for_exit("after SIGTERM", DRAIN_BUDGET + MARGIN);
 
     assert_eq!(
         status.code(),
@@ -90,7 +90,7 @@ async fn sigterm_drains_and_exits_zero() {
     );
     assert_eq!(status.signal(), None);
     assert!(
-        skeleton_db
+        wiki_db
             .seen()
             .iter()
             .any(|l| l.contains("draining in-flight requests") && l.contains("SIGTERM")),
@@ -107,15 +107,15 @@ async fn sigterm_drains_and_exits_zero() {
 async fn a_rewritten_shared_document_drains_and_exits_zero() {
     let root = tempfile_dir("rotate");
     let env = cleartext_env("rotate", &root).await;
-    let mut skeleton_db = Booted::start(&env);
-    skeleton_db.wait_until_listening();
+    let mut wiki_db = Booted::start(&env);
+    wiki_db.wait_until_listening();
 
-    skeleton_db.rewrite_shared(&format!("{FIXTURE}# rotated by tests/exit_chain.rs\n"));
+    wiki_db.rewrite_shared(&format!("{FIXTURE}# rotated by tests/exit_chain.rs\n"));
     // One poll to notice, the splay, then the drain's whole budget.
     let deadline = POLL + SPLAY_MAX + DRAIN_BUDGET + MARGIN;
     let started = std::time::Instant::now();
 
-    let changed = skeleton_db.wait_for_line("the watcher's CHANGED line", deadline, |l| {
+    let changed = wiki_db.wait_for_line("the watcher's CHANGED line", deadline, |l| {
         l.contains("have CHANGED on disk")
     });
     assert!(
@@ -125,7 +125,7 @@ async fn a_rewritten_shared_document_drains_and_exits_zero() {
     // TLS is off and `database.sslCaSecret` is unset, so both the serving
     // and the engine-CA fingerprints are reported as `none`; this module
     // dials nothing itself, so there is no `client` fingerprint pair at all
-    // (unlike `skeleton`, which reaches `skeleton-db` and so carries one).
+    // (unlike `wiki`, which reaches `wiki-db` and so carries one).
     for field in ["\"serving_before\":\"none\"", "\"serving_after\":\"none\""] {
         assert!(
             changed.contains(field),
@@ -133,7 +133,7 @@ async fn a_rewritten_shared_document_drains_and_exits_zero() {
         );
     }
 
-    let status = skeleton_db.wait_for_exit(
+    let status = wiki_db.wait_for_exit(
         "after the watched file changed",
         deadline.saturating_sub(started.elapsed()),
     );
@@ -149,11 +149,11 @@ async fn a_rewritten_shared_document_drains_and_exits_zero() {
 /// OWN (yaadgaar #313).
 ///
 /// tonic binds inside the spawned serving task, so a port already in use ends
-/// that skeleton with an error before anything asks it to stop. `drain_within`
+/// that wiki with an error before anything asks it to stop. `drain_within`
 /// used to await only the stop request, so the error stayed unread and the
 /// process idled serving nothing until SIGTERM. A kubelet sees a Running pod
 /// whose port answers nothing. Now `drain_within` returns `Finished(Err)` the
-/// moment the skeleton ends, and `main` exits 1 naming `LISTEN=<addr>` and the OS
+/// moment the wiki ends, and `main` exits 1 naming `LISTEN=<addr>` and the OS
 /// reason.
 ///
 /// THE TEST SENDS NO SIGNAL. Sending SIGTERM was the only way to end the process
@@ -172,11 +172,11 @@ async fn a_bind_failure_exits_non_zero_on_its_own_naming_the_listen_address() {
         }
     }
 
-    let mut skeleton_db = Booted::start(&env);
+    let mut wiki_db = Booted::start(&env);
     // The "listening" line is logged BEFORE the serving task binds, so the
     // five seconds below start when the bind is attempted, not at process start.
-    skeleton_db.wait_until_listening();
-    let status = skeleton_db.wait_for_exit("on its own after the bind failed", MARGIN);
+    wiki_db.wait_until_listening();
+    let status = wiki_db.wait_for_exit("on its own after the bind failed", MARGIN);
 
     assert_eq!(
         status.code(),
@@ -184,7 +184,7 @@ async fn a_bind_failure_exits_non_zero_on_its_own_naming_the_listen_address() {
         "a bind failure must exit non-zero ({})",
         describe(Some(status))
     );
-    let seen = skeleton_db.seen().join("\n");
+    let seen = wiki_db.seen().join("\n");
     assert!(
         seen.contains(&format!("LISTEN={addr}")),
         "the refusal must name LISTEN=<addr>: {seen}"
@@ -203,7 +203,7 @@ async fn a_bind_failure_exits_non_zero_on_its_own_naming_the_listen_address() {
 /// never under `/etc` and the overlay never touches it.
 fn tempfile_dir(label: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "yadgar-skeleton-db-exit-chain-fixture-{label}-{}",
+        "yadgar-wiki-db-exit-chain-fixture-{label}-{}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("the fixture directory must be created");

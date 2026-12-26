@@ -6,14 +6,14 @@
 //! watch, that an identical-bytes swap does not, that an unreadable mount is
 //! survived, that the leaf rather than the issuer is what the gauge reports.
 //! None of that is repeated here. What is here is the claim only this repository
-//! can make: **an `skeleton-db` configured this way reads exactly these files, so
+//! can make: **an `wiki-db` configured this way reads exactly these files, so
 //! exactly these files are watched.**
 //!
 //! **THE MUTANT THIS FILE EXISTS TO KILL.** The watch set is one call in
 //! `main.rs`, and no test in this repository spawns the binary — so a member
 //! deleted from the list would compile, pass the whole suite, and ship a process
 //! that would never notice that file rotating. Every case below goes through
-//! [`yadgar_skeleton_db::rotate::watch_set`], the SAME function `main.rs` calls.
+//! [`yadgar_wiki_db::rotate::watch_set`], the SAME function `main.rs` calls.
 //!
 //! **THREE OF THE FOUR MATERIALS ARE NOT TRANSPORT.** The database password is
 //! not a certificate and the engine's CA is not one this process presents; both
@@ -45,8 +45,8 @@ use rcgen::{
     ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
 };
 
-use yadgar_skeleton_db::boot::{self, ServerTls};
-use yadgar_skeleton_db::rotate::{self, Configuration, Presented};
+use yadgar_wiki_db::boot::{self, ServerTls};
+use yadgar_wiki_db::rotate::{self, Configuration, Presented};
 
 /// The leaf's expiry, and the issuing authority's — DELIBERATELY DIFFERENT and
 /// deliberately a decade apart. cert-manager writes the leaf first and the chain
@@ -104,7 +104,7 @@ fn concurrent_names_are_all_distinct() {
             std::thread::spawn(move || {
                 start.wait();
                 (0..PER_THREAD)
-                    .map(|_| dir_name("yadgar-skeleton-db-assembly"))
+                    .map(|_| dir_name("yadgar-wiki-db-assembly"))
                     .collect::<Vec<_>>()
             })
         })
@@ -129,7 +129,7 @@ struct Mount(PathBuf);
 
 impl Mount {
     fn new(files: &[(&str, String)]) -> Self {
-        let path = std::env::temp_dir().join(dir_name("yadgar-skeleton-db-assembly"));
+        let path = std::env::temp_dir().join(dir_name("yadgar-wiki-db-assembly"));
         std::fs::create_dir_all(&path).unwrap();
         for (name, contents) in files {
             std::fs::write(path.join(name), contents).unwrap();
@@ -148,7 +148,7 @@ impl Drop for Mount {
     }
 }
 
-/// Everything a fully configured `skeleton-db` reads at boot.
+/// Everything a fully configured `wiki-db` reads at boot.
 ///
 /// `tls.pem` holds the leaf FOLLOWED BY the authority that issued it, which is
 /// the shape cert-manager writes.
@@ -158,19 +158,18 @@ fn mount() -> Mount {
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     ca_params.not_after = date_time_ymd(2037, 6, 15);
-    ca_params.distinguished_name.push(
-        DnType::CommonName,
-        "yadgar-skeleton-db assembly test authority",
-    );
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "yadgar-wiki-db assembly test authority");
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
     let key = KeyPair::generate().unwrap();
-    let mut params = CertificateParams::new(vec!["skeleton-db".to_string()]).unwrap();
+    let mut params = CertificateParams::new(vec!["wiki-db".to_string()]).unwrap();
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     params.not_after = date_time_ymd(2027, 6, 15);
     params
         .distinguished_name
-        .push(DnType::CommonName, "skeleton-db");
+        .push(DnType::CommonName, "wiki-db");
     let leaf = params.signed_by(&key, &ca).unwrap();
 
     Mount::new(&[
@@ -193,7 +192,7 @@ fn mount() -> Mount {
 /// ConfigMaps land in separate directories in the real deployment and nothing
 /// here should suggest otherwise.
 fn configuration() -> Configuration {
-    let root = std::env::temp_dir().join(dir_name("yadgar-skeleton-db-assembly-config"));
+    let root = std::env::temp_dir().join(dir_name("yadgar-wiki-db-assembly-config"));
     std::fs::create_dir_all(root.join("shared")).unwrap();
     std::fs::write(
         root.join("shared").join("shared.yaml"),
@@ -257,7 +256,7 @@ fn watched(inputs: &rotate::Inputs) -> Vec<String> {
 }
 
 #[test]
-fn a_fully_configured_skeleton_db_watches_every_file_it_read() {
+fn a_fully_configured_wiki_db_watches_every_file_it_read() {
     let mount = mount();
     let listener = listener(&mount);
     let config = configuration();
@@ -357,7 +356,7 @@ fn the_leaf_is_what_the_expiry_gauge_would_carry_and_never_the_issuer() {
 }
 
 #[test]
-fn a_cleartext_skeleton_db_still_watches_its_database_password() {
+fn a_cleartext_wiki_db_still_watches_its_database_password() {
     // **THE DEPLOYMENT THIS ESTATE ACTUALLY RUNS.** The listener's TLS is opt-in
     // and off by every chart default, so a watch set admitting only transport
     // material would hold only the mounted configuration document here (step

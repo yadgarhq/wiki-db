@@ -32,12 +32,12 @@ from test_render_checks import (
 )
 
 GROUP = "k8s.mariadb.com/v1alpha1"
-HOOK_NAME = "skeleton-db-app-password-init"
-APP_USER = "skeleton_app"
-APP_SECRET = "skeleton-db-app-password"
-MARIADB_NAME = "skeleton-db-mariadb"
-USER_OBJECT = "skeleton-db-mariadb-app"
-GRANT_OBJECT = "skeleton-db-mariadb-app-all"
+HOOK_NAME = "wiki-db-app-password-init"
+APP_USER = "wiki_app"
+APP_SECRET = "wiki-db-app-password"
+MARIADB_NAME = "wiki-db-mariadb"
+USER_OBJECT = "wiki-db-mariadb-app"
+GRANT_OBJECT = "wiki-db-mariadb-app-all"
 
 # (max(6, 2) + 1) x 3 + 1, at the shipped defaults.
 DEFAULT_MAX_USER_CONNECTIONS = 22
@@ -157,10 +157,10 @@ def test_the_pod_still_connects_as_the_operator_user() -> None:
     deployment = only(documents, "Deployment")
     (container,) = deployment["spec"]["template"]["spec"]["containers"]
     env = {e["name"]: e.get("value") for e in container["env"]}
-    assert env["DB_USER"] == "skeleton_db"
+    assert env["DB_USER"] == "wiki_db"
     secrets = [v["secret"]["secretName"] for v in deployment["spec"]["template"]["spec"]["volumes"] if "secret" in v]
     assert APP_SECRET not in secrets
-    assert "skeleton-db-password" in secrets
+    assert "wiki-db-password" in secrets
 
 
 # ── maxUserConnections ───────────────────────────────────────────────────────
@@ -252,14 +252,14 @@ def test_the_bound_reads_the_reserve() -> None:
 @pytest.mark.parametrize(
     "arguments, needle",
     [
-        pytest.param(("--set", "database.appUser=skeleton_db"), "must differ from `database.user`", id="user-equal"),
+        pytest.param(("--set", "database.appUser=wiki_db"), "must differ from `database.user`", id="user-equal"),
         pytest.param(
-            ("--set", "database.appPasswordSecret=skeleton-db-password"),
+            ("--set", "database.appPasswordSecret=wiki-db-password"),
             "must differ from `database.passwordSecret`",
             id="secret-equal",
         ),
         pytest.param(
-            ("--set", "database.appPasswordSecret=skeleton-db-mariadb-root"),
+            ("--set", "database.appPasswordSecret=wiki-db-mariadb-root"),
             "must differ from `database.instance.rootPasswordSecret`",
             id="secret-equal-root",
         ),
@@ -286,9 +286,9 @@ def test_the_bound_reads_the_reserve() -> None:
             id="secret-not-a-name",
         ),
         pytest.param(("--set", "database.appUser=Task_app"), "must be a MariaDB user name", id="user-uppercase"),
-        pytest.param(("--set", "database.appUser=skeleton-app"), "must be a MariaDB user name", id="user-dash"),
+        pytest.param(("--set", "database.appUser=wiki-app"), "must be a MariaDB user name", id="user-dash"),
         pytest.param(("--set-string", "database.appUser=a'b"), "must be a MariaDB user name", id="user-quote"),
-        pytest.param(("--set", "database.appUser=1skeleton"), "must be a MariaDB user name", id="user-leading-digit"),
+        pytest.param(("--set", "database.appUser=1wiki"), "must be a MariaDB user name", id="user-leading-digit"),
         pytest.param(("--set", "database.appUser=" + "a" * 33), "must be a MariaDB user name", id="user-33-chars"),
     ],
 )
@@ -678,5 +678,5 @@ def test_with_create_off_none_of_it_renders(arguments: tuple[str, ...]) -> None:
     assert result.returncode == 0, result.stderr
     documents = objects(result.stdout)
     assert not [d for d in documents if d.get("kind") in NEW_KINDS]
-    assert [d["metadata"]["name"] for d in documents if d.get("kind") == "ServiceAccount"] == ["skeleton-db"]
+    assert [d["metadata"]["name"] for d in documents if d.get("kind") == "ServiceAccount"] == ["wiki-db"]
     assert HOOK_NAME not in result.stdout

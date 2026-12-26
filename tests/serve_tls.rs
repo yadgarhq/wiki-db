@@ -2,8 +2,8 @@
 //!
 //! **A test that only shows "TLS was configured" passes against the broken
 //! version of this change**, so nothing here inspects configuration. Every case
-//! stands up this module's own listener through [`yadgar_skeleton_db::boot::listener`]
-//! and [`yadgar_skeleton_db::boot::server`] — the two calls `main` builds its gRPC
+//! stands up this module's own listener through [`yadgar_wiki_db::boot::listener`]
+//! and [`yadgar_wiki_db::boot::server`] — the two calls `main` builds its gRPC
 //! server with — and asks whether a request survived the transport.
 //!
 //! **THE TRANSPORT IS `yadgar_lifecycle::serve_tls` NOW (ADR-0846, card B-U5).**
@@ -56,7 +56,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::codegen::{http, Service};
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity};
 
-use yadgar_skeleton_db::boot::{self, ServeTlsError, ServerLimits, ServerTls};
+use yadgar_wiki_db::boot::{self, ServeTlsError, ServerLimits, ServerTls};
 
 /// The name the test certificates are issued for, and the name the rig listens
 /// on.
@@ -85,7 +85,7 @@ fn pki(san: &str) -> Pki {
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     ca_params
         .distinguished_name
-        .push(DnType::CommonName, "yadgar-skeleton-db test authority");
+        .push(DnType::CommonName, "yadgar-wiki-db test authority");
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
     let key = KeyPair::generate().unwrap();
@@ -99,7 +99,7 @@ fn pki(san: &str) -> Pki {
     client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
     client_params
         .distinguished_name
-        .push(DnType::CommonName, "yadgar-skeleton test caller");
+        .push(DnType::CommonName, "yadgar-wiki test caller");
     let client_cert = client_params.signed_by(&client_key, &ca).unwrap();
 
     Pki {
@@ -143,7 +143,7 @@ fn run_id() -> u128 {
 fn unique_name() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     format!(
-        "yadgar-skeleton-db-{}-{}-{}.pem",
+        "yadgar-wiki-db-{}-{}-{}.pem",
         std::process::id(),
         run_id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
@@ -404,7 +404,7 @@ async fn request(mut channel: Channel) -> Result<u16, String> {
         .version(http::Version::HTTP_2)
         .method("POST")
         .uri(format!(
-            "https://{SERVED_NAME}/yadgar.skeleton.v1.SkeletonDbService/Probe"
+            "https://{SERVED_NAME}/yadgar.wiki.v1.WikiDbService/Probe"
         ))
         .header("content-type", "application/grpc")
         .body(tonic::body::Body::empty())
@@ -428,7 +428,7 @@ async fn over_tls(port: u16, ca_pem: &str) -> Result<u16, String> {
     dial(port, tls).await
 }
 
-/// The same, PRESENTING a client certificate — what `skeleton` does once its hop
+/// The same, PRESENTING a client certificate — what `wiki` does once its hop
 /// is verified (ADR-0852).
 async fn over_mtls(port: u16, ca_pem: &str, cert_pem: &str, key_pem: &str) -> Result<u16, String> {
     let tls = ClientTlsConfig::new()
@@ -464,7 +464,7 @@ async fn in_cleartext(port: u16) -> Result<u16, String> {
 }
 
 /// THE POINT OF THE CAR: a client speaking TLS gets an answer, so the hop that
-/// carries every skeleton body can be encrypted at all. HTTP 200 with a gRPC
+/// carries every wiki body can be encrypted at all. HTTP 200 with a gRPC
 /// `Unimplemented` in it is what a completed handshake plus a negotiated `h2`
 /// looks like.
 #[tokio::test]
@@ -834,7 +834,7 @@ fn a_verifying_mode_without_a_client_ca_refuses_naming_the_chart_key() {
 async fn a_certificate_that_cannot_be_read_refuses_the_boot() {
     let p = pki(SERVED_NAME);
     let key = TempPem::with(&p.key_pem);
-    let missing = std::env::temp_dir().join("yadgar-skeleton-db-no-such-cert-31c7ae.pem");
+    let missing = std::env::temp_dir().join("yadgar-wiki-db-no-such-cert-31c7ae.pem");
 
     let tls = serve_tls(&missing, key.path());
     let error = boot::server(Some(&tls), &limits()).expect_err("a missing certificate must refuse");
@@ -844,7 +844,7 @@ async fn a_certificate_that_cannot_be_read_refuses_the_boot() {
     );
     let message = boot::refusal(&error);
     assert!(
-        message.contains("yadgar-skeleton-db-no-such-cert-31c7ae.pem"),
+        message.contains("yadgar-wiki-db-no-such-cert-31c7ae.pem"),
         "the message must name the file that was wrong"
     );
 }
@@ -855,7 +855,7 @@ async fn a_certificate_that_cannot_be_read_refuses_the_boot() {
 async fn a_private_key_that_cannot_be_read_refuses_the_boot() {
     let p = pki(SERVED_NAME);
     let cert = TempPem::with(&p.cert_pem);
-    let missing = std::env::temp_dir().join("yadgar-skeleton-db-no-such-key-8de402.pem");
+    let missing = std::env::temp_dir().join("yadgar-wiki-db-no-such-key-8de402.pem");
 
     let tls = serve_tls(cert.path(), &missing);
     let error = boot::server(Some(&tls), &limits()).expect_err("a missing private key must refuse");
@@ -865,7 +865,7 @@ async fn a_private_key_that_cannot_be_read_refuses_the_boot() {
     );
     let message = boot::refusal(&error);
     assert!(
-        message.contains("yadgar-skeleton-db-no-such-key-8de402.pem"),
+        message.contains("yadgar-wiki-db-no-such-key-8de402.pem"),
         "the message must name the file that was wrong"
     );
 }

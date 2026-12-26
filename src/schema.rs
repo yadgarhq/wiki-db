@@ -7,7 +7,7 @@
 //! One function each rather than one list of literals: a migration is an
 //! independent, immutable unit, and a name puts its reasoning next to its SQL.
 //!
-//! **THE SKELETON HAS NO MIGRATION.** Add the module's first table as version 1
+//! **THE WIKI HAS NO MIGRATION.** Add the module's first table as version 1
 //! in [`all`], for example:
 //!
 //! ```text

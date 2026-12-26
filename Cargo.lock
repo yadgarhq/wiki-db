@@ -2761,24 +2761,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "yadgar-skeleton-db"
-version = "0.1.0"
-dependencies = [
- "rcgen",
- "sqlx",
- "thiserror",
- "tokio",
- "tokio-stream",
- "tonic",
- "tracing",
- "tracing-subscriber",
- "yadgar-dial",
- "yadgar-lifecycle",
- "yadgar-store",
- "yadgar-telemetry",
-]
-
-[[package]]
 name = "yadgar-store"
 version = "0.1.0"
 source = "git+https://github.com/yadgarhq/store.git?tag=v0.8.12#26a5ff5d15d66a68a67808abb28257e17e3fbc63"
@@ -2805,6 +2787,24 @@ dependencies = [
  "tonic",
  "tonic-prost-build",
  "tracing",
+]
+
+[[package]]
+name = "yadgar-wiki-db"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tracing",
+ "tracing-subscriber",
+ "yadgar-dial",
+ "yadgar-lifecycle",
+ "yadgar-store",
+ "yadgar-telemetry",
 ]
 
 [[package]]

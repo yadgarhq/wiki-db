@@ -128,5 +128,5 @@ def test_the_shipped_defaults_render_the_shipped_root_secret_name() -> None:
     result = render(CHART, *DATABASE_TOGGLE_ON, *MARIADB_API_VERSIONS)
     assert result.returncode == 0, result.stderr
     [mariadb] = [d for d in objects(result.stdout) if d["kind"] == "MariaDB"]
-    assert mariadb["spec"]["rootPasswordSecretKeyRef"]["name"] == "skeleton-db-mariadb-root"
+    assert mariadb["spec"]["rootPasswordSecretKeyRef"]["name"] == "wiki-db-mariadb-root"
     assert render(CHART).returncode == 0

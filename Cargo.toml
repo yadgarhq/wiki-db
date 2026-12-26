@@ -1,10 +1,10 @@
 [package]
-name = "yadgar-skeleton-db"
+name = "yadgar-wiki-db"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.100.1"
 license = "Apache-2.0"
-description = "The skeleton module's -db twin: the only writer of its store, serving its store over gRPC."
+description = "The wiki module's -db twin: the only writer of its store, serving its store over gRPC."
 
 [dependencies]
 # Pinned by RELEASE TAG, not by branch. store now publishes versions, and a
@@ -61,7 +61,7 @@ yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v
 # `asn1-rs`, `der-parser`, `oid-registry` and `nom`, plus `sha2` and the
 # `metrics` facade. The dependency subtree of this crate goes from 20 to 58
 # packages, which is what the original flag was buying. It buys the wrong thing:
-# `skeleton-db-tls` expires 2026-12-01T19:35:07Z, cert-manager renews it, and a
+# `wiki-db-tls` expires 2026-12-01T19:35:07Z, cert-manager renews it, and a
 # process that read its leaf once at boot presents the old one until something
 # restarts it. See `src/rotate.rs`.
 #
@@ -98,7 +98,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 [dev-dependencies]
 # `tests/chart_request_deadline.rs` reads `min_request_timeout()`, the lowest
-# request timeout a caller can set. A DEV dependency while the skeleton has no
+# request timeout a caller can set. A DEV dependency while the wiki has no
 # handler. When the first handler lands it becomes a normal one:
 # `yadgar_dial::Deadline` bounds the pool wait by the caller's `grpc-timeout`
 # (ADR-1019; yadgarhq/task-db's `src/txn.rs` is the pattern).

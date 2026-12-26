@@ -10,13 +10,13 @@
 //!
 //! # Why this service needed it, and why it did not have it
 //!
-//! `skeleton-db` took `yadgar-lifecycle` with `default-features = false`, which
+//! `wiki-db` took `yadgar-lifecycle` with `default-features = false`, which
 //! compiles the whole `rotate` module out. The manifest said so and gave a
 //! reason: nothing here ends the serving future on its own, so the drain budget
 //! would have been a number bounding nothing. That was true of the drain and
 //! never true of the certificate.
 //!
-//! **THE DATE WAS 2026-12-01.** `skeleton-db-tls` expires then. cert-manager
+//! **THE DATE WAS 2026-12-01.** `wiki-db-tls` expires then. cert-manager
 //! rewrites the Secret at renewal and kubelet swaps the mount, but a process
 //! that read its leaf once at boot goes on presenting the OLD one until
 //! something restarts it — so after that date every internal mTLS handshake into
@@ -53,7 +53,7 @@
 //! Nothing may end the watch over a state it is merely unsure about, because
 //! ending it exits the process. The crate holds that property and the tests for
 //! it; `tests/assembly.rs` holds the claim only this repository can make — that
-//! a `skeleton-db` configured this way reads exactly these files.
+//! a `wiki-db` configured this way reads exactly these files.
 
 use std::path::Path;
 
@@ -72,7 +72,7 @@ use yadgar_lifecycle::serve_tls::ServerTls;
 
 /// Everything this deployment read at boot, hashed as it was read.
 ///
-/// **A CLEARTEXT `skeleton-db` STILL WATCHES SOMETHING**, which is why the password
+/// **A CLEARTEXT `wiki-db` STILL WATCHES SOMETHING**, which is why the password
 /// is a `&Path` rather than an `Option`: the listener's TLS is opt-in and off by
 /// default, but the database password is read on every boot there is. A watch
 /// set that admitted only TLS files would be EMPTY in the deployment this estate

@@ -44,12 +44,12 @@ from test_render_checks import (
 
 API = "admissionregistration.k8s.io/v1"
 NAMESPACE = "a-release-ns"
-POLICY_NAME = f"skeleton-db-app-password.{NAMESPACE}"
+POLICY_NAME = f"wiki-db-app-password.{NAMESPACE}"
 USERNAME = f"system:serviceaccount:{NAMESPACE}:{HOOK_NAME}"
-ROOT_SECRET = "skeleton-db-mariadb-root"
+ROOT_SECRET = "wiki-db-mariadb-root"
 
 LABELS = {
-    "app.kubernetes.io/name": "skeleton-db",
+    "app.kubernetes.io/name": "wiki-db",
     "app.kubernetes.io/component": "app-password",
     "app.kubernetes.io/created-by": HOOK_NAME,
 }
@@ -66,7 +66,7 @@ POLICY_ANNOTATIONS = {
 LABEL_MAP = (
     "{'app.kubernetes.io/component': 'app-password', "
     f"'app.kubernetes.io/created-by': '{HOOK_NAME}', "
-    "'app.kubernetes.io/name': 'skeleton-db'}"
+    "'app.kubernetes.io/name': 'wiki-db'}"
 )
 
 
@@ -132,7 +132,7 @@ def test_the_names_carry_chart_and_namespace_and_not_the_release() -> None:
     assert policy["metadata"]["name"] == POLICY_NAME
     assert binding["metadata"]["name"] == POLICY_NAME
     other, _ = policy_objects("--namespace", "other-ns")
-    assert other["metadata"]["name"] == "skeleton-db-app-password.other-ns"
+    assert other["metadata"]["name"] == "wiki-db-app-password.other-ns"
     result = helm(
         "template", "another-release", str(CHART), "-f", str(CHART / "ci" / "values.yaml"), "--namespace", NAMESPACE,
         *DATABASE_TOGGLE_ON, "--set", "database.createAppAccount=true", *MARIADB_API_VERSIONS,

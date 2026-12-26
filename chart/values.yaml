@@ -2,11 +2,11 @@
 # rewritten by ci-release at package time (D65). The two differ deliberately: a
 # chart in git that pinned a digest would need a commit per release, and a
 # published chart that pointed at a tag would not be reproducible.
-# Install from the published OCI chart (oci://ghcr.io/yadgarhq/charts/skeleton-db); the
+# Install from the published OCI chart (oci://ghcr.io/yadgarhq/charts/wiki-db); the
 # release pins it to the image digest. A checkout of chart/ renders `latest`, a
 # moving tag, and is for development only.
 image:
-  repository: ghcr.io/yadgarhq/skeleton-db
+  repository: ghcr.io/yadgarhq/wiki-db
   tag: latest
 
 # At least two, always (D55). D18's cache coherence, D23's client-side balancing
@@ -32,12 +32,12 @@ resources:
 # adopter on RDS, Aurora, Cloud SQL or Azure MySQL has different numbers and had
 # nothing to set.
 database:
-  host: skeleton-db-mariadb
+  host: wiki-db-mariadb
   # Azure MySQL flexible-server and proxied setups do not all speak 3306.
   port: 3306
-  name: skeleton_db
-  user: skeleton_db
-  passwordSecret: skeleton-db-password
+  name: wiki_db
+  user: wiki_db
+  passwordSecret: wiki-db-password
 
   # HOW TLS IS NEGOTIATED to the engine, and how far the engine's identity is
   # checked. One of: disabled, preferred, required, verify-identity.
@@ -153,8 +153,8 @@ database:
   #
   # `acquireTimeoutSeconds` IS BOUNDED 1..13 (chart/values.schema.json,
   # ADR-1006): the timeout chain shrinks inward, each hop strictly below its
-  # caller. `skeleton` reaches this module over `yadgar-dial`, whose request
-  # timeout is a value in `skeleton`'s chart (ADR-1006 default 14s) that this chart cannot
+  # caller. `wiki` reaches this module over `yadgar-dial`, whose request
+  # timeout is a value in `wiki`'s chart (ADR-1006 default 14s) that this chart cannot
   # read; 14s is also the lowest that client accepts (`min_request_timeout`).
   # An acquire wait equal to or longer than the caller's own deadline could
   # never surface as THIS pool's error — the caller's timeout would always
@@ -204,7 +204,7 @@ database:
   # runs the operator sets this true; one who brings their own engine — RDS, Aurora,
   # Cloud SQL, Azure MySQL — leaves it false and points `host` above at it.
   #
-  # TURNING IT ON WHILE `yadgarhq/deploy`'s `infra/databases/skeleton-db.yaml` still
+  # TURNING IT ON WHILE `yadgarhq/deploy`'s `infra/databases/wiki-db.yaml` still
   # exists puts TWO OWNERS ON ONE OBJECT NAME. Retiring that copy is filed with its
   # own ordering, and this organisation keeps this toggle false meanwhile.
   #
@@ -256,8 +256,8 @@ database:
   #
   # MUST DIFFER FROM `user`, `passwordSecret` and `instance.rootPasswordSecret`;
   # a render check refuses each equality, and an empty value.
-  appUser: skeleton_app
-  appPasswordSecret: skeleton-db-app-password
+  appUser: wiki_app
+  appPasswordSecret: wiki-db-app-password
   appPasswordJob:
     # curl and a shell, not kubectl: a `kubectl` image is distroless and
     # cannot run the create-if-absent script, and the API is REST. The same
@@ -322,7 +322,7 @@ database:
     # pod mounts — that is `passwordSecret` above. Nothing in this estate reads this
     # one from a pod; it exists so the credential is created in-cluster and never
     # passes through a commit (ADR-0517).
-    rootPasswordSecret: skeleton-db-mariadb-root
+    rootPasswordSecret: wiki-db-mariadb-root
 
     # Development sizing. The ceiling on the reference machine is the NUMBER of
     # database instances, which is why each one is kept small.
@@ -335,7 +335,7 @@ database:
 
 # THE OTHER TRANSPORT THIS POD HAS, and the one `database.sslMode` says nothing
 # about. `sslMode` decides how this pod reaches its ENGINE; this decides what
-# `skeleton` gets when it reaches this pod. That hop carries every skeleton body and
+# `wiki` gets when it reaches this pod. That hop carries every wiki body and
 # every scope, and on a flat pod network it is readable by anyone on the network.
 #
 # PATHS AND A FLAG, NEVER AN ISSUER-SPECIFIC RESOURCE (D80). The chart names a
@@ -359,7 +359,7 @@ tls:
   # TLS is on. `optional` and `required` verify a caller's certificate against
   # `tls.clientCaSecret` / `tls.clientCaSecretKey` and need `tls.enabled: true`.
   #
-  # THE CUT-OVER ITSELF IS STILL A SEPARATE, REVERTIBLE CHOICE. `skeleton` can
+  # THE CUT-OVER ITSELF IS STILL A SEPARATE, REVERTIBLE CHOICE. `wiki` can
   # already dial this pod over TLS and does not by default, so turning this on
   # alone breaks the hop rather than securing it: the two flags move together,
   # once certificates exist. The same discipline the attestation cut-over used.
@@ -368,15 +368,15 @@ tls:
   # undecodable, or not the partner of its key fails at boot naming the file.
   # The process NEVER opens a plaintext listener because TLS configuration
   # failed. `false` with a certificate still configured is the reverted state,
-  # and skeleton-db logs a warning saying it is listening in cleartext, so nobody
+  # and wiki-db logs a warning saying it is listening in cleartext, so nobody
   # has to infer it.
   #
   # The Secret holding this module's OWN certificate and its private key.
   #
   # A `kubernetes.io/tls` Secret is what an issuer writes, and it carries
   # `tls.crt`, `tls.key` and usually `ca.crt` together. The CALLER mounts only
-  # the `ca.crt` out of this same Secret — that is what `skeleton`'s
-  # `skeletonDb.tls.caSecret` names — while this pod mounts the certificate and the
+  # the `ca.crt` out of this same Secret — that is what `wiki`'s
+  # `wikiDb.tls.caSecret` names — while this pod mounts the certificate and the
   # key. One object, read differently by each side of the hop.
   #
   # AN EMPTY VALUE IS A LEGITIMATE DEPLOYMENT RATHER THAN A MISSING ONE. It is
@@ -390,7 +390,7 @@ tls:
   # NOT A PEM PASTED INTO THIS FILE, and the reason is stronger than it is for a
   # CA bundle: this Secret holds a PRIVATE KEY. It also rotates, and a copy in
   # git is correct only until the rotation nobody remembered to follow.
-  certSecret: skeleton-db-tls
+  certSecret: wiki-db-tls
   # The keys inside that Secret holding the certificate and the private key.
   # They are mounted as `tls.crt` and `tls.key`.
   #
@@ -519,5 +519,5 @@ topologySpread:
 
 networkPolicy:
   enabled: false
-  clients: [skeleton]
+  clients: [wiki]
   scrapeFrom: {}
