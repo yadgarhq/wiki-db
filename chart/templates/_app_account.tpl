@@ -29,7 +29,7 @@ most 2147483647 by 999, which int64 holds.
 `autoscaling` is read only when it is a map; `templates/render-checks.yaml` refuses any
 other shape by name, and that refusal fails the render whichever template runs first.
 */}}
-{{- define "skeleton-db.appMaxUserConnections" -}}
+{{- define "wiki-db.appMaxUserConnections" -}}
 {{- $v := .Values -}}
 {{- $maxReplicas := 0 -}}
 {{- if kindIs "map" $v.autoscaling -}}
@@ -38,14 +38,14 @@ other shape by name, and that refusal fails the render whichever template runs f
 {{- $replicas := max (int64 $v.replicaCount) $maxReplicas -}}
 {{- $limit := 2147483647 -}}
 {{- $overflow := join "" (list
-      "skeleton-db: the app account's maxUserConnections, (max(autoscaling.maxReplicas, "
+      "wiki-db: the app account's maxUserConnections, (max(autoscaling.maxReplicas, "
       "replicaCount) + rollingUpdate.maxSurge) x database.maxConnections + 1, would exceed "
       "2147483647 at these values, and the arithmetic is refused before it can wrap. Lower "
       "the replica, surge or pool knobs.") -}}
 
 {{- $rolling := $v.rollingUpdate | default dict -}}
 {{- if not (kindIs "map" $rolling) -}}
-{{- fail (printf "skeleton-db: `rollingUpdate` must be a map and is %s (%s)." (kindOf $rolling) (toJson $rolling)) -}}
+{{- fail (printf "wiki-db: `rollingUpdate` must be a map and is %s (%s)." (kindOf $rolling) (toJson $rolling)) -}}
 {{- end -}}
 {{- $surge := 0 -}}
 {{- if not (hasKey $rolling "maxSurge") -}}
@@ -66,7 +66,7 @@ other shape by name, and that refusal fails the render whichever template runs f
 {{- end -}}
 {{- if not $read -}}
 {{- fail (printf (join "" (list
-      "skeleton-db: `rollingUpdate.maxSurge` must be a whole number of at least 0 or a "
+      "wiki-db: `rollingUpdate.maxSurge` must be a whole number of at least 0 or a "
       "percentage such as \"25%%\", and is %s (%s). `database.create` is true, so the "
       "chart computes the app account's `maxUserConnections` from it, and a value it "
       "cannot read would undercount that cap."))

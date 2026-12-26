@@ -23,7 +23,7 @@ fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String
 /// `store`, or in sqlx would arrive at `engine.example.invalid`, port 13306
 /// or `verify-identity` on its own — so a field carrying one of these got it
 /// from the lookup rather than from a fallback somebody left behind. The
-/// former defaults (`127.0.0.1`, `3306`, `skeleton`, `8`, `2`, `151`,
+/// former defaults (`127.0.0.1`, `3306`, `wiki`, `8`, `2`, `151`,
 /// `required`) are deliberately absent from this list: a fixture repeating
 /// them could not tell a read from a leftover default. The four C-DB2
 /// entries follow the same rule against `chart/values.yaml`'s shipped `5`,
@@ -31,8 +31,8 @@ fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String
 const RENDERED: [(&str, &str); 12] = [
     ("DB_HOST", "engine.example.invalid"),
     ("DB_PORT", "13306"),
-    ("DB_NAME", "skeleton_fixture"),
-    ("DB_USER", "skeleton_fixture_user"),
+    ("DB_NAME", "wiki_fixture"),
+    ("DB_USER", "wiki_fixture_user"),
     ("DB_MAX_CONNECTIONS", "4"),
     ("REPLICAS", "3"),
     ("DB_ENGINE_MAX_CONNECTIONS", "137"),
@@ -77,8 +77,8 @@ fn config_with(mode: MySqlSslMode) -> PoolConfig {
     PoolConfig {
         host: "engine.example.invalid".to_string(),
         port: 13306,
-        database: "skeleton_fixture".to_string(),
-        username: "skeleton_fixture_user".to_string(),
+        database: "wiki_fixture".to_string(),
+        username: "wiki_fixture_user".to_string(),
         max_connections: 4,
         replicas: 2,
         engine_max_connections: 151,
@@ -111,8 +111,8 @@ fn the_probe_connects_with_the_configured_mode_not_a_mode_of_its_own() {
     // into CI output.
     assert_eq!(options.get_host(), "engine.example.invalid");
     assert_eq!(options.get_port(), 13306);
-    assert_eq!(options.get_username(), "skeleton_fixture_user");
-    assert_eq!(options.get_database(), Some("skeleton_fixture"));
+    assert_eq!(options.get_username(), "wiki_fixture_user");
+    assert_eq!(options.get_database(), Some("wiki_fixture"));
 }
 
 #[test]
@@ -587,8 +587,8 @@ fn every_rendered_value_reaches_the_pool_configuration_verbatim() {
 
     assert_eq!(config.host, "engine.example.invalid");
     assert_eq!(config.port, 13306);
-    assert_eq!(config.database, "skeleton_fixture");
-    assert_eq!(config.username, "skeleton_fixture_user");
+    assert_eq!(config.database, "wiki_fixture");
+    assert_eq!(config.username, "wiki_fixture_user");
     assert_eq!(config.max_connections, 4);
     assert_eq!(config.replicas, 3);
     assert_eq!(config.engine_max_connections, 137);

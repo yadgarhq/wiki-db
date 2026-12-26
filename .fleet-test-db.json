@@ -3,5 +3,5 @@
   "engine": "mariadb",
   "major": "11.8",
   "env": "YADGAR_TEST_DSN",
-  "test_db_prefix": "skeleton_db_"
+  "test_db_prefix": "wiki_db_"
 }

@@ -35,7 +35,7 @@ spec:
     name: {{ .Values.database.appPasswordSecret | quote }}
     key: password
   host: "%"
-  maxUserConnections: {{ include "skeleton-db.appMaxUserConnections" . }}
+  maxUserConnections: {{ include "wiki-db.appMaxUserConnections" . }}
 ---
 apiVersion: k8s.mariadb.com/v1alpha1
 kind: Grant

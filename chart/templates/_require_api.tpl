@@ -17,7 +17,7 @@ with. The measurement behind this paragraph is recorded in LEDGER TASK 1063, whi
 also carries the obligation on the parent's suite at the plan's step 9: the only
 place distinctness can be asserted, and not yet written. So a reader today follows
 this pointer and lands somewhere real, and a reader after step 9 finds the suite
-where the skeleton said it would be.
+where the wiki said it would be.
 
 THE MEASUREMENT IS NOT RESTATED HERE, and that is the rule rather than an omission.
 A version-pinned measurement written into a comment is a claim no suite re-runs, so
@@ -47,17 +47,17 @@ is what makes this legal here.
 
 CALL IT WITH A DICT:
 
-  {{- include "skeleton-db.require-api" (dict
+  {{- include "wiki-db.require-api" (dict
         "context"    $
         "apiVersion" "k8s.mariadb.com/v1alpha1"
         "operator"   "mariadb-operator"
         "toggle"     "database.create") }}
 */}}
-{{- define "skeleton-db.require-api" -}}
+{{- define "wiki-db.require-api" -}}
 {{- $context := .context -}}
 {{- if not ($context.Capabilities.APIVersions.Has .apiVersion) -}}
 {{- fail (printf (join "" (list
-      "skeleton-db: this render needs the API %s, which %s provides, and the target does not have it. "
+      "wiki-db: this render needs the API %s, which %s provides, and the target does not have it. "
       "%s is true, and that is what asked for it. Install %s in the target cluster, or set %s false. "
       "If you are rendering offline: helm does not populate .Capabilities.APIVersions with "
       "CRD-backed groups from anywhere but a live cluster, so pass --api-versions %s to render this."))

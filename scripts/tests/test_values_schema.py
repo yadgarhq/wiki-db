@@ -205,7 +205,7 @@ def render(*arguments: str) -> subprocess.CompletedProcess[str]:
     # First, not last, so a case-specific `--values`/`--set` in `*arguments`
     # still wins on any key the two happen to share.
     override = ("-f", str(CI_VALUES_PATH)) if CI_VALUES_PATH.is_file() else ()
-    return helm("template", "skeleton-db", str(CHART), *override, *arguments)
+    return helm("template", "wiki-db", str(CHART), *override, *arguments)
 
 
 def overlay(body: str, destination: Path) -> Path:
@@ -409,7 +409,7 @@ def test_tls_client_auth_absent_is_refused_by_the_schema(tmp_path: Path) -> None
     who never set the key performs."""
     values = overlay("tls:\n  enabled: true\n", tmp_path)
     assert_schema_refuses_client_auth(
-        helm("template", "skeleton-db", str(CHART), "--values", str(values))
+        helm("template", "wiki-db", str(CHART), "--values", str(values))
     )
 
 
@@ -833,7 +833,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
 # The `server` block has ONE shape in all three -db charts (ADR-1006, yaadgaar
 # #327 ruling 3, 2026-11-03): the root requires `server`, and `server` and
 # `server.limits` are `type: object`. project-db shipped it first; iam-db and
-# skeleton-db joined on purpose, so the three census tables agree.
+# wiki-db joined on purpose, so the three census tables agree.
 BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "": {"required": ["server"]},
     "database": {

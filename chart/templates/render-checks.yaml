@@ -82,7 +82,7 @@ eleven-shape table beside it is the gate on this block.
 */}}
 {{- if not (hasKey .Values "database") }}
 {{- fail (join "" (list
-      "skeleton-db: `database` is absent from the values, so `database.create` cannot be read. "
+      "wiki-db: `database` is absent from the values, so `database.create` cannot be read. "
       "Helm deletes a null-valued key that a chart in the tree declares, and restores no "
       "default, so a values file writing `database:` with no value leaves this chart with "
       "nothing under it. Write the keys you mean, or omit `database` entirely and this "
@@ -90,14 +90,14 @@ eleven-shape table beside it is the gate on this block.
 {{- end }}
 {{- if not (hasKey .Values.database "create") }}
 {{- fail (join "" (list
-      "skeleton-db: `database.create` is absent. This chart's `values.yaml` declares it false, so "
+      "wiki-db: `database.create` is absent. This chart's `values.yaml` declares it false, so "
       "it is missing only when a values file wrote `create:` with NO VALUE — helm deletes a "
       "null-valued key a chart declares and restores no default. Write `database.create: "
       "false` to leave the MariaDB instance uncreated, or `true` to create it.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.database.create) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.create` must be true or false and is %s (%s). A string, number, map "
+      "wiki-db: `database.create` must be true or false and is %s (%s). A string, number, map "
       "or list here is not a toggle: the template gates on bare truthiness, so \"false\", "
       "\"no\", \"true\" and 1 all CREATE a MariaDB instance while {}, 0 and [] do not, and "
       "nothing tells you which one you wrote. Write the bare word `true` or `false`."))
@@ -130,14 +130,14 @@ which this template enables; `-pb-scaleout` (51) would bind if it ever did.
 {{- $host := .Values.database.host }}
 {{- if not (and (kindIs "string" $host) (le (len $host) 52) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $host)) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.create` is true, so the chart creates the MariaDB instance and names "
+      "wiki-db: `database.create` is true, so the chart creates the MariaDB instance and names "
       "it from `database.host`, which must then be one DNS-1035 label (lowercase letters, "
       "digits and `-`, starting with a letter, at most 52 characters, no dots) and is %s. To use an external "
       "database such as RDS or Cloud SQL, set `database.create: false` and keep the "
       "endpoint in `database.host`."))
       (toJson $host)) }}
 {{- end }}
-{{- include "skeleton-db.require-api" (dict
+{{- include "wiki-db.require-api" (dict
       "context" $
       "apiVersion" "k8s.mariadb.com/v1alpha1"
       "operator" "mariadb-operator"
@@ -202,7 +202,7 @@ below is reached only once that guard has already kept the read safe.
 */}}
 {{- if not (hasKey .Values "autoscaling") }}
 {{- fail (join "" (list
-      "skeleton-db: `autoscaling` is absent from the values, so `autoscaling.enabled` cannot "
+      "wiki-db: `autoscaling` is absent from the values, so `autoscaling.enabled` cannot "
       "be read. Helm deletes a null-valued key that a chart in the tree declares, and "
       "restores no default, so a values file writing `autoscaling:` with no value leaves "
       "this chart with nothing under it. Write the keys you mean, or omit `autoscaling` "
@@ -210,7 +210,7 @@ below is reached only once that guard has already kept the read safe.
 {{- end }}
 {{- if not (kindIs "map" .Values.autoscaling) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `autoscaling` must be a map and is %s (%s). `enabled`, `minReplicas`, "
+      "wiki-db: `autoscaling` must be a map and is %s (%s). `enabled`, `minReplicas`, "
       "`maxReplicas`, `threshold` and `prometheusAddress` all live under it, so a "
       "string, number or list here cannot be read. Write the block this chart's "
       "`values.yaml` declares."))
@@ -218,14 +218,14 @@ below is reached only once that guard has already kept the read safe.
 {{- end }}
 {{- if not (hasKey .Values.autoscaling "enabled") }}
 {{- fail (join "" (list
-      "skeleton-db: `autoscaling.enabled` is absent. This chart's `values.yaml` declares it "
+      "wiki-db: `autoscaling.enabled` is absent. This chart's `values.yaml` declares it "
       "false, so it is missing only when a values file wrote `enabled:` with NO VALUE — "
       "helm deletes a null-valued key a chart declares and restores no default. Write "
       "`autoscaling.enabled: false` to leave autoscaling off, or `true` to turn it on.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.autoscaling.enabled) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `autoscaling.enabled` must be true or false and is %s (%s). A string, "
+      "wiki-db: `autoscaling.enabled` must be true or false and is %s (%s). A string, "
       "number, map or list here is not a toggle: the template gates on bare truthiness, "
       "so \"false\", \"no\", \"true\" and 1 all TURN AUTOSCALING ON while {}, 0 and [] do "
       "not, and nothing tells you which one you wrote. Write the bare word `true` or "
@@ -233,7 +233,7 @@ below is reached only once that guard has already kept the read safe.
       (kindOf .Values.autoscaling.enabled) (toJson .Values.autoscaling.enabled)) }}
 {{- end }}
 {{- if .Values.autoscaling.enabled }}
-{{- include "skeleton-db.require-api" (dict
+{{- include "wiki-db.require-api" (dict
       "context" $
       "apiVersion" "keda.sh/v1alpha1"
       "operator" "KEDA"
@@ -266,13 +266,13 @@ read, the same defence `templates/scaledobject.yaml` carries for
 already kept the read safe, whichever of the two templates helm reaches first.
 
 UNLIKE `database.create` AND `autoscaling.enabled`, THIS GUARD HAS NO TRAILING
-`include "skeleton-db.require-api"`: TLS needs no CRD-backed operator at render
+`include "wiki-db.require-api"`: TLS needs no CRD-backed operator at render
 time, only a Secret, so there is no API-availability check to chain after the
 shape is proved sound.
 */}}
 {{- if not (hasKey .Values "tls") }}
 {{- fail (join "" (list
-      "skeleton-db: `tls` is absent from the values, so `tls.enabled` cannot be read. "
+      "wiki-db: `tls` is absent from the values, so `tls.enabled` cannot be read. "
       "Helm deletes a null-valued key that a chart in the tree declares, and "
       "restores no default, so a values file writing `tls:` with no value leaves "
       "this chart with nothing under it. Write the keys you mean: `tls.enabled` "
@@ -280,7 +280,7 @@ shape is proved sound.
 {{- end }}
 {{- if not (kindIs "map" .Values.tls) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `tls` must be a map and is %s (%s). `enabled`, `certSecret`, "
+      "wiki-db: `tls` must be a map and is %s (%s). `enabled`, `certSecret`, "
       "`certSecretKey` and `keySecretKey` all live under it, so a string, number "
       "or list here cannot be read. Write the block this chart's `values.yaml` "
       "declares."))
@@ -288,14 +288,14 @@ shape is proved sound.
 {{- end }}
 {{- if not (hasKey .Values.tls "enabled") }}
 {{- fail (join "" (list
-      "skeleton-db: `tls.enabled` is absent. ADR-0845 gives this knob no compiled-in "
+      "wiki-db: `tls.enabled` is absent. ADR-0845 gives this knob no compiled-in "
       "default: an absent or nulled value is a choice this chart cannot make for "
       "an adopter. Write `tls.enabled: true` to serve this listener over TLS, or "
       "`false` to leave it in cleartext.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.tls.enabled) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `tls.enabled` must be true or false and is %s (%s). A string, "
+      "wiki-db: `tls.enabled` must be true or false and is %s (%s). A string, "
       "number, map or list here is not a toggle: the chart renders "
       "LISTEN_TLS_ENABLED from it unconditionally, so a quoted or typed value is "
       "misread rather than refused until the pod either fails to boot or serves "
@@ -340,7 +340,7 @@ INFO and keeps evaluating, so the `tls`-not-a-map arm above does not stop a
 {{- if kindIs "map" .Values.tls }}
 {{- if not (hasKey .Values.tls "clientAuth") }}
 {{- fail (join "" (list
-      "skeleton-db: `tls.clientAuth` is absent. It renders LISTEN_TLS_CLIENT_AUTH, "
+      "wiki-db: `tls.clientAuth` is absent. It renders LISTEN_TLS_CLIENT_AUTH, "
       "which this binary reads with no default (ADR-0854) and refuses to boot "
       "without, whether or not TLS is on. Write the keys you mean: "
       "`tls.clientAuth` has no default and must be \"off\", \"optional\" or "
@@ -348,7 +348,7 @@ INFO and keeps evaluating, so the `tls`-not-a-map arm above does not stop a
 {{- end }}
 {{- if not (kindIs "string" .Values.tls.clientAuth) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `tls.clientAuth` must be a quoted string (\"off\", \"optional\" or "
+      "wiki-db: `tls.clientAuth` must be a quoted string (\"off\", \"optional\" or "
       "\"required\") and is %s (%s). YAML reads a bare `off` as false: write "
       "`clientAuth: \"off\"`."))
       (kindOf .Values.tls.clientAuth) (toJson .Values.tls.clientAuth)) }}
@@ -356,7 +356,7 @@ INFO and keeps evaluating, so the `tls`-not-a-map arm above does not stop a
 {{- if kindIs "string" .Values.tls.clientAuth }}
 {{- if not (has .Values.tls.clientAuth (list "off" "optional" "required")) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `tls.clientAuth` must be `off`, `optional` or `required` "
+      "wiki-db: `tls.clientAuth` must be `off`, `optional` or `required` "
       "(ADR-0854) and is %s. `off` verifies no caller; `optional` verifies a "
       "presented certificate; `required` refuses a caller without one."))
       (toJson .Values.tls.clientAuth)) }}
@@ -364,7 +364,7 @@ INFO and keeps evaluating, so the `tls`-not-a-map arm above does not stop a
 {{- if ne .Values.tls.clientAuth "off" }}
 {{- if not .Values.tls.enabled }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `tls.clientAuth: %s` "
+      "wiki-db: `tls.clientAuth: %s` "
       "verifies client certificates, so `tls.enabled` must be true: "
       "a cleartext listener cannot verify one, and the binary "
       "refuses to boot on that pair (ADR-0854). Set `tls.enabled: true`, or "
@@ -373,7 +373,7 @@ INFO and keeps evaluating, so the `tls`-not-a-map arm above does not stop a
 {{- end }}
 {{- if not .Values.tls.clientCaSecret }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `tls.clientAuth: %s` "
+      "wiki-db: `tls.clientAuth: %s` "
       "verifies client certificates against `tls.clientCaSecret`, "
       "which names no Secret. Without it the chart renders "
       "no LISTEN_TLS_CLIENT_CA_FILE and the binary refuses to boot (ADR-0854). "
@@ -415,34 +415,34 @@ the `tls.clientAuth` ones above.
 */}}
 {{- if not (hasKey .Values "server") }}
 {{- fail (join "" (list
-      "skeleton-db: `server` is absent from the values. It holds `server.limits`, the four "
+      "wiki-db: `server` is absent from the values. It holds `server.limits`, the four "
       "listener limits the binary refuses to boot without (ADR-1006). Helm deletes a "
       "null-valued key that a chart in the tree declares, and restores no default. Write "
       "the keys you mean, or omit `server` entirely and this chart's own defaults apply.")) }}
 {{- end }}
 {{- if not (kindIs "map" .Values.server) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `server` must be a map holding `limits` and is %s (%s). Omit it to take this "
+      "wiki-db: `server` must be a map holding `limits` and is %s (%s). Omit it to take this "
       "chart's defaults."))
       (kindOf .Values.server) (toJson .Values.server)) }}
 {{- end }}
 {{- if not (hasKey .Values.server "limits") }}
 {{- fail (join "" (list
-      "skeleton-db: `server.limits` is absent. The binary refuses to boot without its four "
+      "wiki-db: `server.limits` is absent. The binary refuses to boot without its four "
       "values (ADR-1006). Write the keys you mean, or omit `server` entirely and this "
       "chart's own defaults apply.")) }}
 {{- end }}
 {{- if not (kindIs "map" .Values.server.limits) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `server.limits` must be a map and is %s (%s). Omit it to take this chart's "
+      "wiki-db: `server.limits` must be a map and is %s (%s). Omit it to take this chart's "
       "defaults."))
       (kindOf .Values.server.limits) (toJson .Values.server.limits)) }}
 {{- end }}
 {{- if ge (int64 .Values.server.limits.keepaliveTimeoutSeconds) (int64 .Values.server.limits.keepaliveIntervalSeconds) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `server.limits.keepaliveTimeoutSeconds` (%v) is not below "
+      "wiki-db: `server.limits.keepaliveTimeoutSeconds` (%v) is not below "
       "`server.limits.keepaliveIntervalSeconds` (%v). The next keepalive PING would be sent "
-      "before the last one could be judged lost, and skeleton-db refuses to boot this way "
+      "before the last one could be judged lost, and wiki-db refuses to boot this way "
       "(ADR-1006). Lower the timeout or raise the interval."))
       .Values.server.limits.keepaliveTimeoutSeconds .Values.server.limits.keepaliveIntervalSeconds) }}
 {{- end }}
@@ -522,32 +522,32 @@ replica and name no Galera minimum.
 {{- end }}
 {{- if not $whole }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `%s` must be a whole number of at least 0 and below 10^18, written without "
+      "wiki-db: `%s` must be a whole number of at least 0 and below 10^18, written without "
       "a leading zero, and is %s (%s). The chart renders it into a numeric setting through "
       "`int64`, which turns a word or an out-of-range number into another number without "
       "a warning. Write digits only, for example `1000`."))
       $key (kindOf $value) (toJson $value)) }}
 {{- end }}
 {{- if and (hasKey $refuseZeroString $key) (kindIs "string" $value) (eq (int64 $value) 0) }}
-{{- fail (printf "skeleton-db: `%s` is the string %s, which a `with` guard treats as set, so it would render as 0 and not as the API default. Write the number 0 (`--set`, not `--set-string`) or delete the key to leave the field unset (yaadgaar 639)." $key (toJson $value)) }}
+{{- fail (printf "wiki-db: `%s` is the string %s, which a `with` guard treats as set, so it would render as 0 and not as the API default. Write the number 0 (`--set`, not `--set-string`) or delete the key to leave the field unset (yaadgaar 639)." $key (toJson $value)) }}
 {{- end }}
 {{- if and (eq $key "database.port") (gt (int64 $value) 65535) }}
-{{- fail (printf "skeleton-db: `database.port` must be at most 65535, the largest TCP port, and is %s." (toJson $value)) }}
+{{- fail (printf "wiki-db: `database.port` must be at most 65535, the largest TCP port, and is %s." (toJson $value)) }}
 {{- end }}
 {{- if and (eq $key "database.port") (lt (int64 $value) 1) }}
-{{- fail (printf "skeleton-db: `database.port` must be at least 1, because port 0 listens on nothing, and is %s." (toJson $value)) }}
+{{- fail (printf "wiki-db: `database.port` must be at least 1, because port 0 listens on nothing, and is %s." (toJson $value)) }}
 {{- end }}
 {{- if and (hasKey $ceiling $key) (gt (int64 $value) (int64 (get $ceiling $key))) }}
-{{- fail (printf "skeleton-db: `%s` must be at most %d, the largest value a float64 prints without an exponent, and is %s." $key (int64 (get $ceiling $key)) (toJson $value)) }}
+{{- fail (printf "wiki-db: `%s` must be at most %d, the largest value a float64 prints without an exponent, and is %s." $key (int64 (get $ceiling $key)) (toJson $value)) }}
 {{- end }}
 {{- if and (eq $key "topologySpread.maxSkew") (lt (int64 $value) 1) }}
-{{- fail (printf "skeleton-db: `topologySpread.maxSkew` must be at least 1, because the API requires it greater than zero, and is %s." (toJson $value)) }}
+{{- fail (printf "wiki-db: `topologySpread.maxSkew` must be at least 1, because the API requires it greater than zero, and is %s." (toJson $value)) }}
 {{- end }}
 {{- if and (eq $key "database.instance.replicas") (lt (int64 $value) 1) }}
-{{- fail (printf "skeleton-db: `database.instance.replicas` must be at least 1 while `database.create` is true, because a MariaDB with no replica is a database with no pods, and is %s." (toJson $value)) }}
+{{- fail (printf "wiki-db: `database.instance.replicas` must be at least 1 while `database.create` is true, because a MariaDB with no replica is a database with no pods, and is %s." (toJson $value)) }}
 {{- end }}
 {{- if and (ne $key "database.port") (ne $key "database.maxConnections") (ne $key "database.engineMaxConnections") (not (hasKey $ceiling $key)) (gt (int64 $value) 2147483647) }}
-{{- fail (printf "skeleton-db: `%s` must be at most 2147483647, the largest value of the int32 field Kubernetes stores a replica count in, and is %s." $key (toJson $value)) }}
+{{- fail (printf "wiki-db: `%s` must be at most 2147483647, the largest value of the int32 field Kubernetes stores a replica count in, and is %s." $key (toJson $value)) }}
 {{- end }}
 {{- end }}
 {{- /*
@@ -562,14 +562,14 @@ KEDA takes a `maxReplicaCount` below its `minReplicaCount` without a word. Equal
 {{- if .Values.autoscaling.enabled }}
 {{- if lt (int64 .Values.autoscaling.minReplicas) 2 }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `autoscaling.minReplicas` must be at least 2 while `autoscaling.enabled` is true, and is %s. "
+      "wiki-db: `autoscaling.minReplicas` must be at least 2 while `autoscaling.enabled` is true, and is %s. "
       "It renders as the ScaledObject's `minReplicaCount`, and below 2 the service can run on one pod or "
       "none, which D55 forbids. Write 2 or more, or set `autoscaling.enabled: false`."))
       (toJson .Values.autoscaling.minReplicas)) }}
 {{- end }}
 {{- if lt (int64 .Values.autoscaling.maxReplicas) (int64 .Values.autoscaling.minReplicas) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `autoscaling.maxReplicas` must be at least `autoscaling.minReplicas` while `autoscaling.enabled` "
+      "wiki-db: `autoscaling.maxReplicas` must be at least `autoscaling.minReplicas` while `autoscaling.enabled` "
       "is true, and is %s against %s. They render as the ScaledObject's `maxReplicaCount` and "
       "`minReplicaCount`, and a ceiling below the floor is a ScaledObject KEDA cannot scale. Raise "
       "`autoscaling.maxReplicas`, or set `autoscaling.enabled: false`."))
@@ -601,36 +601,36 @@ with `database.createAppAccount` on: a null block is refused here by name, not r
 {{- $instance := .Values.database.instance }}
 {{- if kindIs "invalid" $instance }}
 {{- fail (join "" (list
-      "skeleton-db: `database.instance` is absent while `database.create` is true. The chart renders the "
+      "wiki-db: `database.instance` is absent while `database.create` is true. The chart renders the "
       "MariaDB instance's image, TLS, storage and resources from it. `values.yaml` declares the block, "
       "so it is missing only when a values file wrote `instance:` with NO VALUE: helm deletes a "
       "null-valued key a chart declares and restores no default. Restore the block, or set "
       "`database.create: false`.")) }}
 {{- else if not (kindIs "map" $instance) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.instance` must be a map while `database.create` is true, and is %s (%s). "
+      "wiki-db: `database.instance` must be a map while `database.create` is true, and is %s (%s). "
       "The chart renders the MariaDB instance's image, TLS, storage and resources from its keys."))
       (kindOf $instance) (toJson $instance)) }}
 {{- else }}
 {{- $root := $instance.rootPasswordSecret }}
 {{- if kindIs "invalid" $root }}
 {{- fail (join "" (list
-      "skeleton-db: `database.instance.rootPasswordSecret` is absent while `database.create` is true. It names "
+      "wiki-db: `database.instance.rootPasswordSecret` is absent while `database.create` is true. It names "
       "the Secret mariadb-operator mints the MariaDB root password into, and an empty name renders "
       "`rootPasswordSecretKeyRef.name` blank. Write the Secret's name, a DNS-1123 subdomain.")) }}
 {{- else if not (kindIs "string" $root) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.instance.rootPasswordSecret` must be a string while `database.create` is true, "
+      "wiki-db: `database.instance.rootPasswordSecret` must be a string while `database.create` is true, "
       "and is %s (%s). It names a Secret. Write the name as a string; with `--set`, use `--set-string`."))
       (kindOf $root) (toJson $root)) }}
 {{- else if eq $root "" }}
 {{- fail (join "" (list
-      "skeleton-db: `database.instance.rootPasswordSecret` is empty while `database.create` is true. It names "
+      "wiki-db: `database.instance.rootPasswordSecret` is empty while `database.create` is true. It names "
       "the Secret mariadb-operator mints the MariaDB root password into, and an empty name renders "
       "`rootPasswordSecretKeyRef.name` blank. Write the Secret's name, a DNS-1123 subdomain.")) }}
 {{- else if not (and (le (len $root) 253) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $root)) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.instance.rootPasswordSecret` must be a DNS-1123 subdomain (lowercase letters, "
+      "wiki-db: `database.instance.rootPasswordSecret` must be a DNS-1123 subdomain (lowercase letters, "
       "digits, `-` and `.`, at most 253 characters), and is %s. It names a Secret."))
       (toJson $root)) }}
 {{- end }}
@@ -670,14 +670,14 @@ value checks, like the `server.limits` ones above.
 {{- if .Values.database.create }}
 {{- if not (hasKey .Values.database "createAppAccount") }}
 {{- fail (join "" (list
-      "skeleton-db: `database.createAppAccount` is absent. This chart's `values.yaml` declares it "
+      "wiki-db: `database.createAppAccount` is absent. This chart's `values.yaml` declares it "
       "false, so it is missing only when a values file wrote `createAppAccount:` with NO VALUE "
       "— helm deletes a null-valued key a chart declares and restores no default. Write "
       "`database.createAppAccount: false` to leave the app account uncreated, or `true`.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.database.createAppAccount) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.createAppAccount` must be true or false and is %s (%s). The "
+      "wiki-db: `database.createAppAccount` must be true or false and is %s (%s). The "
       "templates gate on bare truthiness, so \"false\" would CREATE the app account. "
       "Write the bare word `true` or `false`."))
       (kindOf .Values.database.createAppAccount) (toJson .Values.database.createAppAccount)) }}
@@ -689,7 +689,7 @@ value checks, like the `server.limits` ones above.
 {{- $value := get $db $key }}
 {{- if not (and (kindIs "string" $value) $value) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.%s` must be a non-empty string while `database.create` is true, "
+      "wiki-db: `database.%s` must be a non-empty string while `database.create` is true, "
       "and is %s (%s). The chart renders the app account's User and its password Secret "
       "from it (ADR-1142)."))
       $key (kindOf $value) (toJson $value)) }}
@@ -699,27 +699,27 @@ value checks, like the `server.limits` ones above.
 {{- if and (kindIs "string" $db.appUser) (kindIs "string" $db.appPasswordSecret) }}
 {{- if not (regexMatch "^[a-z][a-z0-9_]{0,31}$" $db.appUser) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.appUser` must be a MariaDB user name of 1 to 32 characters: a "
+      "wiki-db: `database.appUser` must be a MariaDB user name of 1 to 32 characters: a "
       "lowercase letter, then lowercase letters, digits or `_`. It is %s. No quote or other "
       "character may reach the account the operator creates from it."))
       (toJson $db.appUser)) }}
 {{- end }}
 {{- if eq $db.appUser (toString $db.user) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.appUser` (%s) must differ from `database.user`. `database.user` is "
+      "wiki-db: `database.appUser` (%s) must differ from `database.user`. `database.user` is "
       "the account mariadb-operator creates with its own cap of 20; the app account is a "
       "second one with a computed cap (ADR-1142 rule 1)."))
       (toJson $db.appUser)) }}
 {{- end }}
 {{- if eq $db.appPasswordSecret (toString $db.passwordSecret) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.appPasswordSecret` (%s) must differ from `database.passwordSecret`. "
+      "wiki-db: `database.appPasswordSecret` (%s) must differ from `database.passwordSecret`. "
       "Sharing it would give two accounts one password (ADR-1142 rule 2)."))
       (toJson $db.appPasswordSecret)) }}
 {{- end }}
 {{- if eq $db.appPasswordSecret (toString $db.instance.rootPasswordSecret) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.appPasswordSecret` (%s) must differ from `database.instance.rootPasswordSecret`. "
+      "wiki-db: `database.appPasswordSecret` (%s) must differ from `database.instance.rootPasswordSecret`. "
       "mariadb-operator mints the root password into that Secret under the same `password` key, "
       "so the hook, which the admission policy allows to create exactly that name, could pre-seed "
       "the root password (yaadgaar #566)."))
@@ -727,7 +727,7 @@ value checks, like the `server.limits` ones above.
 {{- end }}
 {{- if not (and (le (len $db.appPasswordSecret) 253) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $db.appPasswordSecret)) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.appPasswordSecret` must be a DNS-1123 subdomain (lowercase letters, "
+      "wiki-db: `database.appPasswordSecret` must be a DNS-1123 subdomain (lowercase letters, "
       "digits, `-` and `.`, at most 253 characters), and is %s. It names a Secret."))
       (toJson $db.appPasswordSecret)) }}
 {{- end }}
@@ -738,16 +738,16 @@ value checks, like the `server.limits` ones above.
 {{- end }}
 {{- if not (and (kindIs "string" $image) (regexMatch "^[^@[:space:]]+@sha256:[0-9a-f]{64}$" $image)) }}
 {{- fail (printf (join "" (list
-      "skeleton-db: `database.appPasswordJob.image` must be pinned by digest "
+      "wiki-db: `database.appPasswordJob.image` must be pinned by digest "
       "(`<repository>@sha256:<64 hex>`), and is %s. The hook Job it names mints the app "
       "account's password, and a tag is a moving pointer."))
       (toJson $image)) }}
 {{- end }}
-{{- $cap := include "skeleton-db.appMaxUserConnections" . | int64 }}
+{{- $cap := include "wiki-db.appMaxUserConnections" . | int64 }}
 {{- $headroom := sub (int64 $db.engineMaxConnections) (int64 $db.engineOperatorReserve) }}
 {{- if gt $cap $headroom }}
 {{- fail (printf (join "" (list
-      "skeleton-db: the app account's maxUserConnections, %d = (max(autoscaling.maxReplicas, "
+      "wiki-db: the app account's maxUserConnections, %d = (max(autoscaling.maxReplicas, "
       "replicaCount) + rollingUpdate.maxSurge) x database.maxConnections + 1, is above "
       "`database.engineMaxConnections` - `database.engineOperatorReserve` = %d. The engine "
       "could not serve every connection the account may open. Lower the pool or the "

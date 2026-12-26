@@ -92,7 +92,7 @@ stated in terms of one chart's count arrives false in the next.
 WHAT DIFFERS FROM THE `platform` REFERENCE, so a reader diffing the two meets the
 list rather than reconstructing it:
 
-  - the template name is `skeleton-db.require-api`, not `platform.require-api`. Helm
+  - the template name is `wiki-db.require-api`, not `platform.require-api`. Helm
     template names are GLOBAL across a chart tree, and at the plan's step 9 the
     parent renders `platform` and the three `-db` charts in ONE namespace — one name
     shared between every chart that copies this partial is a collision that is
@@ -144,7 +144,7 @@ CHART = REPO / "chart"
 # THE CHART'S OWN NAME, and the prefix of the template this chart defines. Helm
 # template names are global across a chart tree (module docstring), so this prefix
 # is what keeps three sibling `-db` charts from defining one name between them.
-CHART_NAME = "skeleton-db"
+CHART_NAME = "wiki-db"
 
 # THE TOGGLE BEHIND THE MariaDB CHECK, ALONE. `test_mariadb.py` imports THIS and not
 # the union below, and the two are separate for a reason that is an assertion rather

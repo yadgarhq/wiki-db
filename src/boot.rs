@@ -21,7 +21,7 @@
 //! What remains here is [`shutdown`], three lines wrapping that crate so the
 //! refusal reaches an operator as a [`BootError`] sentence like every other
 //! refusal in this module — the ONE thing about it that was ever specific to
-//! `skeleton-db`. `tests/shutdown.rs` still proves the drain against this service's
+//! `wiki-db`. `tests/shutdown.rs` still proves the drain against this service's
 //! own listener.
 //!
 //! **The connection options are the point.** D7's capability probe runs on a
@@ -34,7 +34,7 @@
 //! [`probe_connect_options`] is the seam that keeps it one.
 //!
 //! **The listener is the same argument, one hop further out.** `DB_SSL_MODE`
-//! decides how this module reaches its engine; [`ServerTls`] decides what `skeleton`
+//! decides how this module reaches its engine; [`ServerTls`] decides what `wiki`
 //! gets when it reaches this module. NEITHER DEFAULTS ANY MORE: `DB_SSL_MODE` is
 //! required and refuses the boot when unset (ADR-0569), and the listener's
 //! switch and client-auth mode are both required (ADR-0845, ADR-0854). Both refuse rather than
@@ -82,7 +82,7 @@ const SSL_MODE_KEY: &str = "DB_SSL_MODE";
 /// prefix rule this module already follows for [`LISTEN`] gives `DB` either way
 /// — a connection OUT is named for what it reaches. What differs is the middle
 /// word, and the gate decides it. Every `<UPSTREAM>_TLS_*` family in the estate,
-/// including the `SKELETON_DB_TLS_*` that `skeleton` uses to reach THIS module, is gated
+/// including the `WIKI_DB_TLS_*` that `wiki` uses to reach THIS module, is gated
 /// by a boolean `_TLS_ENABLED`. This dial has no such flag: it is gated by
 /// five-valued [`SSL_MODE_KEY`], and this file is meaningful under two of those
 /// values and inert under three. A `DB_TLS_CA_FILE` read beside a `DB_SSL_MODE`
@@ -316,11 +316,11 @@ pub fn probe_connect_options(
 ///
 /// **IT COSTS MORE HERE THAN IN THE LOGIC TIER, which is why this module keeps a
 /// wrapper rather than calling the crate from `main` the way `iam-db` does.** A
-/// killed `skeleton` loses requests; a killed `skeleton-db` loses them mid-write.
+/// killed `wiki` loses requests; a killed `wiki-db` loses them mid-write.
 /// Nothing is corrupted — an unfinished transaction rolls back, which is what
 /// D8's compare-and-set already depends on — but the caller is told nothing and
 /// has to infer the outcome from a severed stream. D23 sets the blast radius:
-/// `skeleton` reaches this module over ONE long-lived HTTP/2 connection per pod, so
+/// `wiki` reaches this module over ONE long-lived HTTP/2 connection per pod, so
 /// what is severed is everything that connection was carrying rather than a thin
 /// slice of it. Every other refusal in this module reaches the operator as a
 /// SENTENCE, because `main` returns `Box<dyn Error>` and Rust prints that with

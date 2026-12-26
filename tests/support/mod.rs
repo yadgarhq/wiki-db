@@ -1,7 +1,7 @@
 //! The shared fixture: the engine the suite runs against, and the harness that
 //! runs the real binary.
 //!
-//! **THE SKELETON KEEPS ONLY THE HARNESS.** yadgarhq/task-db's copy of this file
+//! **THE WIKI KEEPS ONLY THE HARNESS.** yadgarhq/task-db's copy of this file
 //! also holds `World`, a service and its pool per test, with seeded users and
 //! projects. Copy that half when the module's first RPC lands.
 
@@ -17,16 +17,16 @@ pub fn dsn() -> String {
 // ══════════════════════════════════════════════════════════════════════════
 // RUNNING THE REAL BINARY (ledger 748, `tests/exit_chain.rs`). Shaped to match
 // `yadgarhq/project-db#54`'s own copy of this harness rather than
-// `yadgarhq/skeleton`'s — project-db is the sibling `-db` twin whose
+// `yadgarhq/wiki`'s — project-db is the sibling `-db` twin whose
 // `rotate::watch_set` is the SAME shape this repository's is (listener TLS,
 // the database credential, `database.sslCaSecret`'s authority, and the
 // mounted schedule document), and its harness is the one already measured
-// green against both exit_chain cases in CI. `skeleton` dials no engine before it
+// green against both exit_chain cases in CI. `wiki` dials no engine before it
 // listens, which is NOT true here — see `BOOT_DEADLINE`.
 //
 // THE MOUNT NAMESPACE IS STILL NEEDED: this binary's own `rotate::
 // Configuration::mounted()` is `yadgar_lifecycle::rotate::Configuration::
-// mounted`, the same function `skeleton` and `project-db` both call, and it reads
+// mounted`, the same function `wiki` and `project-db` both call, and it reads
 // `/etc/yadgar/config/shared/shared.yaml` unconditionally with no environment
 // override. A test cannot write under the host's `/etc`, so every run goes
 // through `unshare -rm`, which gives the binary a private mount table in
@@ -49,7 +49,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// The binary under test.
-pub const BIN: &str = env!("CARGO_BIN_EXE_yadgar-skeleton-db");
+pub const BIN: &str = env!("CARGO_BIN_EXE_yadgar-wiki-db");
 
 /// The rotation schedule every run is given: poll each second, no splay. A
 /// rewrite is therefore noticed within one second and acted on at once.
@@ -66,7 +66,7 @@ pub const SPLAY_MAX: Duration = Duration::from_secs(0);
 pub const MARGIN: Duration = Duration::from_secs(10);
 
 /// How long a boot may take to reach its "listening" line. Longer than
-/// `skeleton`'s own: this binary probes AND migrates a real engine before it
+/// `wiki`'s own: this binary probes AND migrates a real engine before it
 /// opens a socket, neither of which a passthrough service does.
 pub const BOOT_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -309,8 +309,8 @@ impl Booted {
     /// Wait for the boot to reach the line `main` logs once the signal
     /// handlers are armed and the server is spawned.
     pub fn wait_until_listening(&mut self) {
-        self.wait_for_line("the \"skeleton-db listening\" line", BOOT_DEADLINE, |l| {
-            l.contains("\"skeleton-db listening\"")
+        self.wait_for_line("the \"wiki-db listening\" line", BOOT_DEADLINE, |l| {
+            l.contains("\"wiki-db listening\"")
         });
     }
 
@@ -418,7 +418,7 @@ pub fn describe(status: Option<ExitStatus>) -> String {
 fn fresh_root() -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let root = std::env::temp_dir().join(format!(
-        "yadgar-skeleton-db-exit-chain-{}-{}",
+        "yadgar-wiki-db-exit-chain-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));

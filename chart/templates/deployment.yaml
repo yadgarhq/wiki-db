@@ -73,7 +73,7 @@ spec:
       # the one every unnamed workload in the namespace shares". A shared identity
       # cannot be granted a permission without granting it to all of them.
       serviceAccountName: {{ .Chart.Name }}
-      # NO KUBERNETES API TOKEN IN THE POD. `skeleton-db` calls no Kubernetes API: it
+      # NO KUBERNETES API TOKEN IN THE POD. `wiki-db` calls no Kubernetes API: it
       # serves gRPC and reads its configuration from environment variables and
       # mounted files. Mounting a token it does not use hands a credential to
       # anything that reaches the filesystem.
@@ -209,7 +209,7 @@ spec:
             # to both.
             - name: METRICS_LISTEN
               value: "0.0.0.0:9090"
-            # `/var/run/secrets/skeleton-db` IS THE `db-password` VOLUME MOUNT below,
+            # `/var/run/secrets/wiki-db` IS THE `db-password` VOLUME MOUNT below,
             # said twice — a directory the kubelet mounts and a path the process
             # opens, with nothing in Kubernetes relating them.
             #
@@ -219,7 +219,7 @@ spec:
             # names the key `password`; a Secret storing the credential under any
             # other key needs this path changed to match it.
             - name: DB_PASSWORD_FILE
-              value: "/var/run/secrets/skeleton-db/password"
+              value: "/var/run/secrets/wiki-db/password"
             - name: DB_HOST
               value: {{ .Values.database.host | quote }}
             - name: DB_PORT
@@ -375,7 +375,7 @@ spec:
             # since ADR-0569 deleted the binary's compiled-in path there is no
             # third copy — but these two must still be changed together.
             - name: db-password
-              mountPath: /var/run/secrets/skeleton-db
+              mountPath: /var/run/secrets/wiki-db
               readOnly: true
             {{- if .Values.database.sslCaSecret }}
             # A DIRECTORY MOUNT, never subPath — the same argument the serving
@@ -520,7 +520,7 @@ spec:
             # open until probe-and-migrate have finished, so failing repeatedly
             # before that is the intended state rather than a regression. That
             # clause is true HERE and only here — this service owns an engine.
-            # `gateway`, `iam` and `skeleton` own none and say so in their own crate
+            # `gateway`, `iam` and `wiki` own none and say so in their own crate
             # docs; their charts state the sub-second reason instead.
             #
             # WHAT THIS DOES NOT FIX: a wedged process that keeps its socket open
