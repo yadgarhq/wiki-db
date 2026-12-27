@@ -1,8 +1,9 @@
 //! The create payload D9 fingerprints, field by field.
 
-use super::create;
+use super::{create, delete, update};
 use crate::pb::yadgar::common::v1::Meta;
 use crate::pb::yadgar::wiki::v1::WikiPage;
+use crate::write::mask::Field;
 
 fn base() -> WikiPage {
     WikiPage {
@@ -142,4 +143,58 @@ fn ignored_meta_fields_and_absent_meta_do_not_change_the_payload() {
     });
     assert_eq!(create(&ignored), b);
     assert_eq!(create(&with_meta(Meta::default())), b);
+}
+
+#[test]
+fn the_update_payload_covers_id_version_paths_and_masked_values_only() {
+    let page = base();
+    let b = update("p", 1, &[Field::Content], &page);
+    assert_ne!(b, update("q", 1, &[Field::Content], &page), "id");
+    assert_ne!(
+        b,
+        update("p", 2, &[Field::Content], &page),
+        "expect_version"
+    );
+    assert_ne!(
+        b,
+        update("p", 1, &[Field::Content, Field::Title], &page),
+        "another path"
+    );
+    let other = WikiPage {
+        content: "c2".into(),
+        ..base()
+    };
+    assert_ne!(b, update("p", 1, &[Field::Content], &other), "masked value");
+    let unmasked = WikiPage {
+        title: "Other".into(),
+        ..base()
+    };
+    assert_eq!(
+        b,
+        update("p", 1, &[Field::Content], &unmasked),
+        "an unmasked value is not covered"
+    );
+}
+
+#[test]
+fn the_update_payload_tells_a_split_list_apart() {
+    let one = WikiPage {
+        tags: vec!["ab".into()],
+        ..base()
+    };
+    let two = WikiPage {
+        tags: vec!["a".into(), "b".into()],
+        ..base()
+    };
+    assert_ne!(
+        update("p", 1, &[Field::Tags], &one),
+        update("p", 1, &[Field::Tags], &two)
+    );
+}
+
+#[test]
+fn the_delete_payload_covers_id_and_version() {
+    assert_ne!(delete("p", 1), delete("q", 1));
+    assert_ne!(delete("p", 1), delete("p", 2));
+    assert_eq!(delete("p", 1), delete("p", 1));
 }

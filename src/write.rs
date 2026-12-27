@@ -1,4 +1,4 @@
-//! `CreateWikiPage`. W4 adds `UpdateWikiPage` and `DeleteWikiPage` beside it.
+//! `CreateWikiPage`. `UpdateWikiPage` and `DeleteWikiPage` are in `cas`.
 //! Ported from memory-db's `src/write.rs`.
 //!
 //! One RPC is one transaction (D5), at READ COMMITTED (plan, "Transactions and
@@ -29,6 +29,9 @@ use crate::service::WikiDb;
 use crate::sql::{engine, internal, retrying, scope_of, Failure};
 use crate::txn;
 
+/// `UpdateWikiPage` and `DeleteWikiPage` (W4).
+mod cas;
+pub mod mask;
 mod payload;
 pub mod validate;
 
@@ -36,8 +39,12 @@ use validate::Insert;
 
 /// The claim table migration 3 creates.
 pub(crate) const CLAIMS: &str = "wiki_write";
-/// The `rpc` a create's claim records; another RPC reusing the key is refused.
-const CREATE_WIKI_PAGE: &str = "CreateWikiPage";
+/// The `rpc` each write's claim records; another RPC reusing the key is
+/// refused. ONE spelling each, because `LookupWrite` maps a `WriteRpc` onto the
+/// same column the writes fill.
+pub(crate) const CREATE_WIKI_PAGE: &str = "CreateWikiPage";
+pub(crate) const UPDATE_WIKI_PAGE: &str = "UpdateWikiPage";
+pub(crate) const DELETE_WIKI_PAGE: &str = "DeleteWikiPage";
 
 impl WikiDb {
     pub(crate) async fn create(
@@ -166,8 +173,10 @@ async fn insert_page(
     .map_err(engine)
 }
 
-/// Version row 1, copied from the page row as this transaction left it (plan,
-/// "Transactions" 3): the full state of the page AT version 1 (ADR-1668).
+/// The version row of the page's current version, copied from the page row as
+/// this transaction left it (plan, "Transactions" 3): the full state of the
+/// page AT that version (ADR-1668). Version 1 on create; on update, the
+/// version the CAS just wrote, read under the row lock it took.
 async fn insert_version(tx: &mut Transaction<'_, Postgres>, id: &str) -> Result<(), Failure> {
     sqlx::query(
         "INSERT INTO wiki_page_version (page_id, version, name, title, content, content_bytes,

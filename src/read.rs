@@ -32,6 +32,11 @@ const MAX_BATCH: usize = 500; // ADR-0569-EXCEPTION(CB): contract bound in wiki.
 /// measures the response itself (D56).
 const MAX_RESPONSE_BYTES: usize = 4_194_304; // ADR-0569-EXCEPTION(CB): contract bound in wiki.proto.
 
+/// The one `NOT_FOUND` text: `GetWikiPage` and both history reads answer it
+/// for an unknown, deleted or out-of-reach page, and a history read for a
+/// version the page never had, so no read is an existence oracle.
+pub const NOT_FOUND: &str = "no such wiki page in this scope";
+
 impl WikiDb {
     pub(crate) async fn get(
         &self,
@@ -53,7 +58,7 @@ impl WikiDb {
 
         let row = fetch_optional(&self.pool, deadline, make)
             .await?
-            .ok_or_else(|| Status::not_found("no such wiki page in this scope"))?;
+            .ok_or_else(|| Status::not_found(NOT_FOUND))?;
         Ok(GetWikiPageResponse {
             page: Some(rows::page(&row)?),
         })
@@ -194,8 +199,9 @@ fn bounded(
 }
 
 /// 0 is the default page, above 500 is 500, and a negative size is refused
-/// before anything is read, as memory-db and task-db refuse it.
-fn page_size(requested: i32) -> Result<i32, Status> {
+/// before anything is read, as memory-db and task-db refuse it. The history
+/// list uses it too: `wiki.proto` states the same bounds there.
+pub(crate) fn page_size(requested: i32) -> Result<i32, Status> {
     match requested {
         n if n < 0 => Err(Status::invalid_argument(format!(
             "page_size is {n}; it must be 0 or more"

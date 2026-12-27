@@ -1,6 +1,6 @@
 //! ADR-1818's default, and the explicit-visibility refusal, without an engine.
 
-use super::{default_visibility, visibility};
+use super::{caller_fingerprint, default_visibility, visibility};
 use crate::pb::yadgar::common::v1::{Scope, ScopeProjectClass, Visibility};
 
 fn scope(project: &str, class: i32) -> Scope {
@@ -68,5 +68,16 @@ fn an_explicit_project_is_stored_with_or_without_a_project() {
             Some(Visibility::Project),
             "{project:?}"
         );
+    }
+}
+
+#[test]
+fn a_caller_fingerprint_is_empty_or_32_bytes() {
+    assert_eq!(caller_fingerprint(&[]).ok(), Some(None));
+    assert_eq!(caller_fingerprint(&[7; 32]).ok(), Some(Some([7; 32])));
+    for len in [1, 31, 33] {
+        let err = caller_fingerprint(&vec![7; len]).unwrap_err();
+        assert_eq!(err.code(), tonic::Code::InvalidArgument, "{len}");
+        assert!(err.message().contains("caller_fingerprint"), "{len}");
     }
 }

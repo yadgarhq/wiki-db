@@ -7,13 +7,15 @@
 //! It runs on PostgreSQL 17 or later and on nothing else (ADR-1638). W2 of
 //! `plans/the-wiki-module.md` built boot, TLS and the schema; W3 serves
 //! `CreateWikiPage` and the three reads (`GetWikiPage`, `BatchGetWikiPages`,
-//! `ListWikiPages`); W4 serves update, delete, history and `LookupWrite`,
-//! which answer `UNIMPLEMENTED` until then.
+//! `ListWikiPages`); W4 serves update, delete, the two history reads and
+//! `LookupWrite`.
 
 #![forbid(unsafe_code)]
 
 pub mod boot;
 pub mod bounds;
+pub mod history;
+pub mod lookup;
 pub mod project_arm;
 pub mod read;
 pub mod rotate;

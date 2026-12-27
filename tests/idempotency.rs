@@ -240,3 +240,197 @@ async fn the_claim_records_the_rpc_create_wiki_page() {
         .expect("claim");
     assert_eq!(rpc, "CreateWikiPage");
 }
+
+// ── W4: D9 on UpdateWikiPage and DeleteWikiPage, with ADR-1051's caller
+// fingerprint. The update payload is id, expect_version, the mask paths
+// sorted and each masked value; the delete payload is id and expect_version.
+
+/// An update of `id` at version 1 under `key`, masked `paths`.
+fn keyed<'a>(
+    id: &'a str,
+    page: WikiPage,
+    paths: &'a [&'a str],
+    key: &'a str,
+    caller: Vec<u8>,
+    scope: &'a yadgar_wiki_db::pb::yadgar::common::v1::Scope,
+) -> Update<'a> {
+    Update {
+        scope,
+        id,
+        expect_version: 1,
+        page,
+        paths,
+        key,
+        caller,
+    }
+}
+
+#[tokio::test]
+async fn a_repeated_update_replays_and_the_version_rises_once() {
+    let world = World::fresh("wiki_db_idem_update_replay").await;
+    let id = world.created(&s1(), runbook()).await;
+    let s = s1();
+    let page = WikiPage {
+        content: "c2".into(),
+        title: "T2".into(),
+        ..Default::default()
+    };
+    let first = world
+        .update_with(keyed(
+            &id,
+            page.clone(),
+            &["content", "title"],
+            "k2",
+            vec![],
+            &s,
+        ))
+        .await
+        .expect("first");
+    let again = world
+        .update_with(keyed(
+            &id,
+            page.clone(),
+            &["content", "title"],
+            "k2",
+            vec![],
+            &s,
+        ))
+        .await
+        .expect("replay");
+    assert_eq!(first, again, "identical response, timestamps included");
+    // The mask is a set: the paths in another order are the same request.
+    let reordered = world
+        .update_with(keyed(
+            &id,
+            page,
+            &["title", "content", "title"],
+            "k2",
+            vec![],
+            &s,
+        ))
+        .await
+        .expect("reordered paths replay");
+    assert_eq!(first, reordered);
+    assert_eq!(
+        world.stored_state(&id).await,
+        (2, false),
+        "version rose once"
+    );
+    assert_eq!(world.version_rows(&id).await.len(), 2);
+
+    let differs = world
+        .update_with(keyed(&id, content("c9"), &["content"], "k2", vec![], &s))
+        .await
+        .expect_err("same key, other content");
+    assert_eq!(differs.code(), Code::InvalidArgument);
+    assert_eq!(world.stored_state(&id).await, (2, false));
+}
+
+#[tokio::test]
+async fn a_key_that_claimed_a_create_is_refused_on_update_and_delete() {
+    let world = World::fresh("wiki_db_idem_update_other_rpc").await;
+    let id = world
+        .create_keyed(&s1(), runbook(), "k3")
+        .await
+        .expect("create")
+        .meta
+        .expect("meta")
+        .id;
+    let s = s1();
+    let update = world
+        .update_with(keyed(&id, content("c2"), &["content"], "k3", vec![], &s))
+        .await
+        .expect_err("another rpc");
+    assert_eq!(update.code(), Code::InvalidArgument);
+    let delete = world
+        .delete_with(&s, &id, 1, "k3", Vec::new())
+        .await
+        .expect_err("another rpc");
+    assert_eq!(delete.code(), Code::InvalidArgument);
+    assert_eq!(world.stored_state(&id).await, (1, false));
+}
+
+#[tokio::test]
+async fn another_caller_fingerprint_with_the_same_payload_is_refused() {
+    let world = World::fresh("wiki_db_idem_update_f1_f2").await;
+    let id = world.created(&s1(), runbook()).await;
+    let s = s1();
+    world
+        .update_with(keyed(
+            &id,
+            content("c2"),
+            &["content"],
+            "k",
+            fingerprint(1),
+            &s,
+        ))
+        .await
+        .expect("F1");
+    let status = world
+        .update_with(keyed(
+            &id,
+            content("c2"),
+            &["content"],
+            "k",
+            fingerprint(2),
+            &s,
+        ))
+        .await
+        .expect_err("F2 decides against F1");
+    assert_eq!(status.code(), Code::InvalidArgument);
+    assert_eq!(world.stored_state(&id).await, (2, false));
+}
+
+#[tokio::test]
+async fn the_same_caller_fingerprint_replays_even_when_the_payload_differs() {
+    let world = World::fresh("wiki_db_idem_update_f1_f1").await;
+    let id = world.created(&s1(), runbook()).await;
+    let s = s1();
+    let first = world
+        .update_with(keyed(
+            &id,
+            content("c2"),
+            &["content"],
+            "k6",
+            fingerprint(1),
+            &s,
+        ))
+        .await
+        .expect("F1");
+    // A retry that raced a concurrent edit computes another patched body.
+    let again = world
+        .update_with(keyed(
+            &id,
+            content("c3"),
+            &["content"],
+            "k6",
+            fingerprint(1),
+            &s,
+        ))
+        .await
+        .expect("F1 decides: replay");
+    assert_eq!(first, again, "the recorded response");
+    assert_eq!(
+        world.stored_state(&id).await,
+        (2, false),
+        "version rose once"
+    );
+    assert_eq!(world.get(&s, &id).await.expect("get").content, "c2");
+}
+
+#[tokio::test]
+async fn a_delete_key_reused_for_another_version_is_refused() {
+    let world = World::fresh("wiki_db_idem_delete_differs").await;
+    let a = world.created(&s1(), runbook()).await;
+    let b = world.created(&s1(), runbook()).await;
+    world
+        .delete_with(&s1(), &a, 1, "kd", Vec::new())
+        .await
+        .expect("delete a");
+    let status = world
+        .delete_with(&s1(), &b, 1, "kd", Vec::new())
+        .await
+        .expect_err("same key, other id");
+    assert_eq!(status.code(), Code::InvalidArgument);
+    assert_eq!(world.stored_state(&b).await, (1, false));
+}
