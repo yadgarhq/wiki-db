@@ -8,12 +8,11 @@
 //! because what a handler does HERE is read the caller's deadline, start a
 //! `Call`, hand off, and record what came back.
 //!
-//! **THE W4 HANDLERS RECORD NO BODY (yaadgaar #1247).** W3's [`envelope`]
-//! writes the whole response into the D67 record, which for `GetWikiPage` is
-//! the page content. That rule is open in #1247 and W3's handlers are outside
-//! W4's fence, so they keep it. The five W4 handlers record [`bodiless`]: the
-//! encoded size and the row count, never a field a user wrote.
-//! `GetWikiPageVersion` alone could carry up to 1 MiB of old content.
+//! **WHAT A RECORD CARRIES (yaadgaar #1247).** [`envelope`] hands the Debug
+//! rendering of the response to `yadgar-telemetry` v0.3.0's `Outcome.payload`,
+//! which uses it for the WORD count only and never emits the text; the bytes
+//! are the encoded length. So no page content reaches a log line or a trace,
+//! and the W4 handlers use the same [`envelope`] as W3's.
 
 use sqlx::PgPool;
 use tonic::{Request, Response, Status};
@@ -62,21 +61,6 @@ fn envelope<T: prost::Message + std::fmt::Debug>(response: &T, rows: u32) -> Out
     }
 }
 
-/// What every W4 handler records: [`envelope`] without the body. The payload
-/// names the message type and nothing a user wrote (#1247).
-fn bodiless<T: prost::Message>(response: &T, rows: u32) -> Outcome {
-    let name = std::any::type_name::<T>();
-    let name = name.rsplit("::").next().unwrap_or(name);
-    Outcome {
-        status: "OK",
-        payload: format!("{name} (body not recorded)"),
-        encoded_bytes: Some(prost::Message::encoded_len(response) as u64),
-        class: Class::Envelope,
-        rows,
-        ..Default::default()
-    }
-}
-
 #[tonic::async_trait]
 impl WikiDbService for WikiDb {
     async fn create_wiki_page(
@@ -114,7 +98,7 @@ impl WikiDbService for WikiDb {
         );
         call.run(
             async move { self.update(req, deadline).await },
-            |r| bodiless(r, 1),
+            |r| envelope(r, 1),
             status_name,
         )
         .await
@@ -172,7 +156,7 @@ impl WikiDbService for WikiDb {
         );
         call.run(
             async move { self.delete(req, deadline).await },
-            |r| bodiless(r, 1),
+            |r| envelope(r, 1),
             status_name,
         )
         .await
@@ -209,7 +193,7 @@ impl WikiDbService for WikiDb {
         );
         call.run(
             async move { self.list_versions(req, deadline).await },
-            |r| bodiless(r, r.versions.len() as u32),
+            |r| envelope(r, r.versions.len() as u32),
             status_name,
         )
         .await
@@ -230,7 +214,7 @@ impl WikiDbService for WikiDb {
         );
         call.run(
             async move { self.get_version(req, deadline).await },
-            |r| bodiless(r, 1),
+            |r| envelope(r, 1),
             status_name,
         )
         .await
@@ -246,7 +230,7 @@ impl WikiDbService for WikiDb {
         let call = Call::start(SERVICE, "LookupWrite", Kind::Read, tel_scope(&req.scope));
         call.run(
             async move { self.lookup(req, deadline).await },
-            |r| bodiless(r, u32::from(r.outcome.is_some())),
+            |r| envelope(r, u32::from(r.outcome.is_some())),
             status_name,
         )
         .await
