@@ -5,16 +5,25 @@
 //! gRPC — never by opening a connection of its own.
 //!
 //! It runs on PostgreSQL 17 or later and on nothing else (ADR-1638). W2 of
-//! `plans/the-wiki-module.md` builds boot, TLS and the schema; every
-//! `WikiDbService` RPC answers `UNIMPLEMENTED`. W3 serves create and the three
-//! reads; W4 serves update, delete, history and `LookupWrite`.
+//! `plans/the-wiki-module.md` built boot, TLS and the schema; W3 serves
+//! `CreateWikiPage` and the three reads (`GetWikiPage`, `BatchGetWikiPages`,
+//! `ListWikiPages`); W4 serves update, delete, history and `LookupWrite`,
+//! which answer `UNIMPLEMENTED` until then.
 
 #![forbid(unsafe_code)]
 
 pub mod boot;
+pub mod bounds;
+pub mod project_arm;
+pub mod read;
 pub mod rotate;
+pub mod rows;
 pub mod schema;
 pub mod service;
+pub mod setting;
+pub mod sql;
+pub mod txn;
+pub mod write;
 
 /// Generated from the vendored contract (D16, D70).
 ///
