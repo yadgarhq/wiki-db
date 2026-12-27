@@ -12,10 +12,13 @@ SQL dialects), D69 (the boot check), D70 (how the protos get here), ADR-1633
 
 ## What this release serves
 
-Stage W2 of the plan: boot, TLS, the schema and the chart. Every one of the nine
-`WikiDbService` RPCs answers `UNIMPLEMENTED`, and the message names the RPC. W3
-serves create and the three reads; W4 serves update, delete, the two history
-reads and `LookupWrite`.
+Stages W2 and W3 of the plan: boot, TLS, the schema and the chart (W2), and
+`CreateWikiPage`, `GetWikiPage`, `BatchGetWikiPages` and `ListWikiPages` (W3).
+A PROJECT page is readable inside its project only while the chart states both
+`projectValidation` knobs `enforcing`; otherwise it reads as owner-only (wiki
+plan WO18 (g)). The other five RPCs answer `UNIMPLEMENTED`, and the message
+names the RPC; W4 serves update, delete, the two history reads and
+`LookupWrite`.
 
 | Migration | Name                       | What it does                                                                                                                                     |
 | --------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -106,6 +109,7 @@ hand-written (D16).
 | `LISTEN_KEEPALIVE_TIMEOUT_SECS`                                 | required — `server.limits.keepaliveTimeoutSeconds` (10)                                       | range 1..600, and below the interval; the chart refuses a pair that is not                                                                                                                                                                                                                                                                                                             |
 | `LISTEN_MAX_HEADER_LIST_BYTES`                                  | required — `server.limits.maxHeaderListBytes` (16384)                                         | range 1024..1048576                                                                                                                                                                                                                                                                                                                                                                    |
 | `LISTEN_MAX_CONNECTION_AGE_SECS`                                | required — `server.limits.maxConnectionAgeSeconds` (1800)                                     | range 1..86400; seconds a connection lives before GOAWAY. Read by yadgar-lifecycle from v0.4.0 on, ignored by older releases                                                                                                                                                                                                                                                           |
+| `PROJECT_VALIDATION_MODE` / `PROJECT_VALIDATION_ORG_GRANTS`     | required — from `projectValidation.mode` / `.orgGrants`                                       | each `counting` or `enforcing`, as the gateway's chart states it; the PROJECT read arm is on only when both are `enforcing` (ADR-1672, WO18 (g)). Absent, empty or any other value refuses the boot, naming the variable                                                                                                                                                               |
 
 ## The Service is headless, deliberately
 

@@ -19,6 +19,7 @@ use yadgar_store::pool::pg::PgPoolConfig;
 
 use yadgar_wiki_db::boot::engine;
 use yadgar_wiki_db::pb::yadgar::wiki::v1::wiki_db_service_server::WikiDbServiceServer;
+use yadgar_wiki_db::project_arm::ProjectArm;
 use yadgar_wiki_db::{boot, rotate, schema, service::WikiDb};
 
 /// A knob this process reads from ONE source, refusing rather than inventing.
@@ -101,6 +102,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         secret,
         tls_inputs,
         schedule,
+        project_arm,
     } = configure()?;
 
     // 1. PROBE and 2. MIGRATE, in that order and neither optional. The whole of
@@ -155,7 +157,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (ask_to_stop, stop_requested) = tokio::sync::oneshot::channel();
     let serving = tokio::spawn(
         server
-            .add_service(WikiDbServiceServer::new(WikiDb::new(pool)))
+            .add_service(WikiDbServiceServer::new(WikiDb::new(pool, project_arm)))
             // ONE DRAIN PATH, TWO REASONS TO TAKE IT. `serve_with_shutdown` stops
             // accepting and lets in-flight calls finish, so the rotation exit gets
             // the same drain a signal does rather than a second mechanism beside
@@ -268,6 +270,7 @@ struct Configured {
     secret: Secret,
     tls_inputs: rotate::Inputs,
     schedule: rotate::Schedule,
+    project_arm: ProjectArm,
 }
 
 /// Read the environment and the mounted files, refusing rather than guessing.
@@ -373,6 +376,9 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error>> {
     // PARSED AT BOOT rather than at the first poll, so a mistyped interval fails
     // the boot instead of becoming a hot loop nobody would see.
     let schedule = rotation_config.schedule().map_err(|e| e.to_string())?;
+    // The PROJECT read arm (ADR-1672; wiki plan WO18 (g)): two knobs, no
+    // default.
+    let project_arm = ProjectArm::from_env(|key| std::env::var(key).ok())?;
 
     Ok(Configured {
         config,
@@ -382,6 +388,7 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error>> {
         secret,
         tls_inputs,
         schedule,
+        project_arm,
     })
 }
 

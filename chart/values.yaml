@@ -229,6 +229,29 @@ database:
       limits:
         memory: 768Mi
 
+# THE PROJECT READ ARM (ADR-1672; wiki plan WO18 (g)), and NO DEFAULT FOR
+# EITHER KEY.
+#
+# A wiki page stored with visibility PROJECT is readable by every member of
+# its project. wiki-db reads no membership table (D3): it relies on the
+# gateway refusing a caller who is not a member of `Scope.project_id` before
+# the call arrives (WO18 (a)). The gateway does that only when its own
+# `projectValidation.mode` and `projectValidation.orgGrants` are both
+# `enforcing`; under `counting` it lets a non-member through and only counts
+# it. So wiki-db serves the PROJECT arm only when THIS chart states both as
+# `enforcing`. With either one `counting`, a PROJECT page reads as owner-only.
+#
+# Set both to what the gateway's chart states, `"counting"` or `"enforcing"`.
+# They render PROJECT_VALIDATION_MODE and PROJECT_VALIDATION_ORG_GRANTS, which
+# the binary reads with no default (ADR-0569) and refuses to boot without.
+# `chart/values.schema.json` requires the block, `templates/render-checks.yaml`
+# refuses any other value by name, and `chart/ci/values.yaml` states
+# `counting` so every shared gate that renders this chart offline has a value.
+#
+# projectValidation:
+#   mode: "enforcing"
+#   orgGrants: "enforcing"
+
 # THE OTHER TRANSPORT THIS POD HAS, and the one `database.sslMode` says nothing
 # about. `sslMode` decides how this pod reaches its ENGINE; this decides what
 # `wiki` gets when it reaches this pod. That hop carries every wiki page and

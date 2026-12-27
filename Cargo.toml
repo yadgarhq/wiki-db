@@ -109,17 +109,19 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# THE CALLER'S DEADLINE (ADR-1019). Each handler reads `grpc-timeout` once at
+# entry, and `txn::acquire` bounds the pool wait by it, as memory-db does. A
+# dev dependency until W3; `tests/chart_request_deadline.rs` still reads
+# `min_request_timeout()` back from it.
+yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.1" }
+# `yadgar:wiki:<uuidv7>` (D42): time-ordered, so the keyset on `id` is
+# creation order. The same crate and feature memory-db uses.
+uuid = { version = "1", features = ["v7"] }
 
 [build-dependencies]
 tonic-prost-build = "0.14"
 
 [dev-dependencies]
-# `tests/chart_request_deadline.rs` reads `min_request_timeout()`, the lowest
-# request timeout a caller can set. A DEV dependency while wiki-db has no
-# handler. W3 makes it a normal one: `yadgar_dial::Deadline` bounds the pool
-# wait by the caller's `grpc-timeout` (ADR-1019; memory-db's `src/txn.rs` is
-# the pattern).
-yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.1" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 # `tests/serve_tls.rs` proves the serving transport with REAL handshakes, so it
 # needs a gRPC CLIENT to handshake with — which the shipped binary has no use

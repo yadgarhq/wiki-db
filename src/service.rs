@@ -1,17 +1,19 @@
 //! `WikiDbService`: the RPC surface and its instrumentation.
 //!
-//! W2 is the skeleton: every one of the nine RPCs is served, recorded, and
-//! answered `UNIMPLEMENTED`. W3 implements `CreateWikiPage` and the three reads
-//! (`GetWikiPage`, `BatchGetWikiPages`, `ListWikiPages`); W4 `UpdateWikiPage`,
-//! `DeleteWikiPage`, the two history reads and `LookupWrite`
-//! (`plans/the-wiki-module.md`).
+//! W3 serves `CreateWikiPage` and the three reads (`GetWikiPage`,
+//! `BatchGetWikiPages`, `ListWikiPages`); the operations live next door, in
+//! `write` and `read`, because what a handler does HERE is read the caller's
+//! deadline, start a `Call`, hand off, and record what came back. W4 serves
+//! `UpdateWikiPage`, `DeleteWikiPage`, the two history reads and `LookupWrite`
+//! (`plans/the-wiki-module.md`); until then they answer `UNIMPLEMENTED`.
 //!
-//! **RECORDED EVEN THOUGH IT DOES NOTHING.** A call that reaches this module is
-//! a call a dashboard must see, and a caller wired before W3 lands is exactly
+//! **RECORDED EVEN THOUGH IT DOES NOTHING.** A call that reaches a stub is a
+//! call a dashboard must see, and a caller wired before W4 lands is exactly
 //! the one worth noticing (D67).
 
 use sqlx::PgPool;
 use tonic::{Request, Response, Status};
+use yadgar_dial::Deadline;
 use yadgar_telemetry::estimator::Class;
 use yadgar_telemetry::grpc::status_name;
 use yadgar_telemetry::observe::{Call, Outcome};
@@ -20,43 +22,32 @@ use yadgar_telemetry::pb::yadgar::telemetry::v1::Kind;
 use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::wiki::v1::wiki_db_service_server::WikiDbService;
 use crate::pb::yadgar::wiki::v1::*;
+use crate::project_arm::ProjectArm;
+use crate::sql::tel_scope;
 
 /// This service's name, on every telemetry record and on the rotation watcher's
 /// gauges. ONE spelling, because a dashboard selects on it.
 pub const SERVICE: &str = "wiki-db";
 
 pub struct WikiDb {
-    pool: PgPool,
+    pub(crate) pool: PgPool,
+    /// Whether the PROJECT read arm is on, from the chart (WO18 (g)).
+    pub(crate) project_arm: ProjectArm,
 }
 
 impl WikiDb {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, project_arm: ProjectArm) -> Self {
+        Self { pool, project_arm }
     }
 
-    /// The pool every RPC will run its one transaction on (D5). Unused by
-    /// the W2 stubs.
+    /// The pool every RPC runs its one transaction on (D5).
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
 }
 
-/// Copy the scope fields a record needs, before the request is consumed.
-///
-/// Empty strings when the scope is absent: telemetry must never be the thing
-/// that fails a request (D67).
-fn tel_scope(scope: &Option<Scope>) -> yadgar_telemetry::observe::Scope {
-    let field = |f: fn(&Scope) -> &String| scope.as_ref().map(f).cloned().unwrap_or_default();
-    yadgar_telemetry::observe::Scope {
-        request_id: field(|s| &s.request_id),
-        instance_id: field(|s| &s.instance_id),
-        user_id: field(|s| &s.user_id),
-        project_id: field(|s| &s.project_id),
-    }
-}
-
-/// What a successful call would record. No W2 call succeeds; this is the
-/// shape W3 fills in.
+/// What every handler records. `rows` is the one field that differs: the row
+/// count for a list is the LIST, not one.
 fn envelope<T: prost::Message + std::fmt::Debug>(response: &T, rows: u32) -> Outcome {
     Outcome {
         status: "OK",
@@ -73,7 +64,7 @@ fn envelope<T: prost::Message + std::fmt::Debug>(response: &T, rows: u32) -> Out
 /// serve `WikiDbService` at all, which answers `UNIMPLEMENTED` too.
 fn not_yet(rpc: &str) -> Status {
     Status::unimplemented(format!(
-        "WikiDbService.{rpc} is not implemented in this wiki-db release (W2 skeleton)"
+        "WikiDbService.{rpc} is not implemented in this wiki-db release (W4 serves it)"
     ))
 }
 
@@ -99,7 +90,21 @@ impl WikiDbService for WikiDb {
         &self,
         request: Request<CreateWikiPageRequest>,
     ) -> Result<Response<CreateWikiPageResponse>, Status> {
-        stub("CreateWikiPage", Kind::Write, &request.get_ref().scope).await
+        let deadline = Deadline::of(&request);
+        let req = request.into_inner();
+        let call = Call::start(
+            SERVICE,
+            "CreateWikiPage",
+            Kind::Write,
+            tel_scope(&req.scope),
+        );
+        call.run(
+            async move { self.create(req, deadline).await },
+            |r| envelope(r, 1),
+            status_name,
+        )
+        .await
+        .map(Response::new)
     }
 
     async fn update_wiki_page(
@@ -113,14 +118,37 @@ impl WikiDbService for WikiDb {
         &self,
         request: Request<GetWikiPageRequest>,
     ) -> Result<Response<GetWikiPageResponse>, Status> {
-        stub("GetWikiPage", Kind::Read, &request.get_ref().scope).await
+        let deadline = Deadline::of(&request);
+        let req = request.into_inner();
+        let call = Call::start(SERVICE, "GetWikiPage", Kind::Read, tel_scope(&req.scope));
+        call.run(
+            async move { self.get(req, deadline).await },
+            |r| envelope(r, 1),
+            status_name,
+        )
+        .await
+        .map(Response::new)
     }
 
     async fn batch_get_wiki_pages(
         &self,
         request: Request<BatchGetWikiPagesRequest>,
     ) -> Result<Response<BatchGetWikiPagesResponse>, Status> {
-        stub("BatchGetWikiPages", Kind::Read, &request.get_ref().scope).await
+        let deadline = Deadline::of(&request);
+        let req = request.into_inner();
+        let call = Call::start(
+            SERVICE,
+            "BatchGetWikiPages",
+            Kind::Read,
+            tel_scope(&req.scope),
+        );
+        call.run(
+            async move { self.batch_get(req, deadline).await },
+            |r| envelope(r, r.pages.len() as u32),
+            status_name,
+        )
+        .await
+        .map(Response::new)
     }
 
     async fn delete_wiki_page(
@@ -134,7 +162,16 @@ impl WikiDbService for WikiDb {
         &self,
         request: Request<ListWikiPagesRequest>,
     ) -> Result<Response<ListWikiPagesResponse>, Status> {
-        stub("ListWikiPages", Kind::Read, &request.get_ref().scope).await
+        let deadline = Deadline::of(&request);
+        let req = request.into_inner();
+        let call = Call::start(SERVICE, "ListWikiPages", Kind::Read, tel_scope(&req.scope));
+        call.run(
+            async move { self.list(req, deadline).await },
+            |r| envelope(r, r.pages.len() as u32),
+            status_name,
+        )
+        .await
+        .map(Response::new)
     }
 
     async fn list_wiki_page_versions(
