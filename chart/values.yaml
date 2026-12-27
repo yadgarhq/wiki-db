@@ -26,86 +26,67 @@ resources:
     memory: 256Mi
 
 # D80: the platform is a deployment choice, so every number the binary needs is
-# a value here rather than a default only a fork can reach. These four were
-# compiled-in defaults until now, and three of them describe the REFERENCE
-# engine specifically — a stock MariaDB on 3306 allowing 151 connections. An
-# adopter on RDS, Aurora, Cloud SQL or Azure MySQL has different numbers and had
-# nothing to set.
+# a value here rather than a default only a fork can reach. The engine's
+# numbers below are a stock PostgreSQL's — port 5432, 100 connections. An
+# adopter on RDS, Cloud SQL or Azure Database for PostgreSQL has different
+# numbers and sets them here.
 database:
-  host: wiki-db-mariadb
-  # Azure MySQL flexible-server and proxied setups do not all speak 3306.
-  port: 3306
-  name: wiki_db
-  user: wiki_db
-  passwordSecret: wiki-db-password
+  # THE ENGINE IS POSTGRESQL 17 OR LATER, AND NOTHING ELSE (ADR-1638). The pod
+  # checks the server's identity at boot and refuses a MariaDB or MySQL server,
+  # naming the engine.
+  #
+  # `<cluster>-rw` is the read-write Service CloudNativePG creates for a
+  # `Cluster` named `<cluster>`. With `create` below true the chart creates that
+  # Cluster and names it from this key with the `-rw` removed. The default
+  # names the Cluster `wiki-db-pg`, never `wiki-db`: that is the chart's
+  # ServiceAccount name, CloudNativePG adopts a ServiceAccount named after its
+  # Cluster, and that account has its token mount off. A render check refuses
+  # the collision.
+  host: wiki-db-pg-rw
+  port: 5432
+  name: wiki
+  user: wiki
+  # The Secret the pod mounts, whose `password` key it reads as
+  # DB_PASSWORD_FILE. CloudNativePG writes `<cluster>-app` for the owner of the
+  # database it bootstraps, with `username` and `password` keys, so with
+  # `create` true this must be `<cluster>-app`; a render check refuses another
+  # name.
+  passwordSecret: wiki-db-pg-app
 
   # HOW TLS IS NEGOTIATED to the engine, and how far the engine's identity is
-  # checked. One of: disabled, preferred, required, verify-identity.
+  # checked: libpq's `sslmode`. One of: disable, allow, prefer, require,
+  # verify-full.
   #
-  # `required` is the shipped default: it encrypts and checks no certificate, so
-  # nothing about the reference deployment changes. `verify-identity` is THE
-  # ONLY MODE THAT CHECKS THE ENGINE IS WHO IT CLAIMS — what an adopter on RDS,
-  # Aurora, Cloud SQL or Azure MySQL wants, and what no value could ask for
-  # until this key existed, because the binary read a BOOLEAN and the only
-  # reachable answers were "encrypt" and "do not". D80 makes that a value here
-  # rather than a recompile.
+  # `require` is the shipped default: it encrypts and checks no certificate.
+  # `verify-full` IS THE ONLY MODE THAT CHECKS THE ENGINE IS WHO IT CLAIMS, and
+  # it needs `sslCaSecret` below: CloudNativePG signs its server certificate
+  # with its own CA, in the Secret `<cluster>-ca`, key `ca.crt`.
   #
-  # IT NEEDS `sslCaSecret` BELOW SET TOO, unless the engine's certificate is
-  # signed by a public root — an Azure MySQL flexible server is. Without it sqlx
-  # checks against the PUBLIC web roots, which sign no RDS, Aurora or
-  # operator-issued engine certificate, so the connection is refused. The two
-  # values move together or neither moves.
+  # `verify-ca` CRASH-LOOPS THE POD. It names a check sqlx does not perform:
+  # every mode but `verify-full` skips the hostname check over a trust store
+  # seeded with the public web roots. `store` refuses it at boot.
   #
-  # `verify-ca` IS GONE AND SETTING IT NOW CRASH-LOOPS THE POD. It was listed
-  # here and it named a check nothing performed. Measured in sqlx 0.9: the trust
-  # store is seeded with the public web roots BEFORE the configured authority is
-  # appended, so naming a CA widens trust and never restricts it; and every mode
-  # but `verify-identity` routes through a verifier that maps a hostname
-  # mismatch to a verified assertion. Together those accept any publicly-trusted
-  # certificate for ANY name — a stranger holding a certificate for their own
-  # domain passed as the engine, and the mode reported success. `store` refuses
-  # it at boot rather than offering it, so a deployment carrying this value
-  # fails to start with a message naming `verify-identity`. Nothing in this
-  # estate runs it; the value is removed here so the chart stops offering what
-  # the binary now refuses.
+  # `allow` and `prefer` fall back to an UNENCRYPTED connection when the engine
+  # will not negotiate TLS, silently. They are offered only so that choosing one
+  # is a decision somebody wrote down.
   #
-  # `preferred` is sqlx's own default and is offered only so that choosing it is
-  # a decision somebody wrote down: it falls back to an UNENCRYPTED connection
-  # when the engine will not negotiate TLS, silently, and this module's deny.toml
-  # accepts RUSTSEC-2023-0071 on the strength of TLS being in force.
-  #
-  # It governs BOTH connections the pod opens — D7's boot probe and the serving
-  # pool — because both are built from one set of options. An unrecognised value
-  # refuses the boot rather than selecting something.
-  sslMode: required
+  # It governs BOTH connections the pod opens — D7's boot check and the serving
+  # pool — because both are built from one set of options. An unrecognised
+  # value (MariaDB's `required` among them) refuses the boot.
+  sslMode: require
 
-  # THE AUTHORITY `sslMode: verify-identity` CHECKS AGAINST, as a Secret this
-  # chart mounts and whose path the binary is handed in `DB_SSL_CA_FILE`.
+  # THE AUTHORITY `sslMode: verify-full` CHECKS AGAINST, as a Secret this chart
+  # mounts and whose path the binary is handed in `DB_SSL_CA_FILE`.
   #
-  # EMPTY IS THE SHIPPED DEPLOYMENT AND IS LEGITIMATE, not a missing value. Under
-  # `required` — the default — no certificate is checked at all, so there is
-  # nothing for an authority to do. It is also legitimate under `verify-identity`
-  # on an Azure MySQL flexible server, whose engine certificate is signed by a
-  # PUBLIC root sqlx already trusts. Empty renders no environment variable, no
-  # mount and no volume, and the binary reads it as no authority rather than as
-  # an unopenable empty path.
+  # EMPTY IS THE SHIPPED DEPLOYMENT AND IS LEGITIMATE. Under `require` no
+  # certificate is checked. Empty renders no environment variable, no mount and
+  # no volume.
   #
-  # A PATH INTO A MOUNTED SECRET, never a PEM pasted into this file (D80). A file
-  # is what a Secret, a ConfigMap and a bare VM all produce, and it is what
-  # ROTATES: a CA in git is correct only until the rotation nobody followed.
-  # Unlike `tls.certSecret` this one holds no private key — it is the public
-  # certificate of whoever signed the engine — so the reason it is a Secret is
-  # only that a Secret is what an issuer writes.
-  # SET, THE SECRET MUST EXIST: this mount is required rather than optional,
-  # unlike the serving certificate's. sqlx opens the CA and its error names no
-  # path, so a FailedMount event that names this Secret is the more useful
-  # failure than a pathless io error attributed to the engine.
+  # SET, THE SECRET MUST EXIST: this mount is required rather than optional, so
+  # a FailedMount event names the Secret.
   sslCaSecret: ""
   # The key inside that Secret holding the PEM bundle, mounted as `ca.pem`.
-  #
-  # Named rather than assumed: `ca.crt` is what a `kubernetes.io/tls` Secret
-  # written by cert-manager calls it, and a Secret assembled by hand — or an RDS
-  # bundle downloaded from AWS — is free to call it something else.
+  # `ca.crt` is what CloudNativePG's `<cluster>-ca` and cert-manager call it.
   sslCaSecretKey: ca.crt
 
   # THE OTHER HALF OF D4's ARITHMETIC, and the reason this one is not optional.
@@ -113,38 +94,27 @@ database:
   # `store`'s `check_engine_headroom` refuses boot when
   # maxConnections x replicas exceeds engineMaxConnections minus
   # engineOperatorReserve below, the reserve being what the engine keeps back
-  # so an operator can still log in. 151 is stock MariaDB's number; RDS
-  # derives max_connections from instance size, and a small instance is well
-  # under it. On an engine with a smaller ceiling the pod could not start and
-  # the operator had no value to change.
+  # so an operator can still log in. 100 is stock PostgreSQL's
+  # `max_connections`; a managed PostgreSQL derives it from instance size. When
+  # `create` below is true the chart renders this number INTO the Cluster's
+  # `max_connections`, so the engine and the arithmetic cannot disagree.
   #
-  # 3 PER REPLICA (ADR-1006). The engine is not the only cap: MariaDB also
-  # limits each ACCOUNT, and mariadb-operator writes `maxUserConnections: 20`
-  # on the user it creates for `database.user` (measured live on kind-yadgar,
-  # 2026-10-24; the MariaDB CRD has no knob for it). 3 x 6 (`autoscaling.maxReplicas`)
-  # = 18 fits; the old 8 x 6 = 48 did not, and `store` now refuses that at boot
-  # (`PoolError::WouldExceedUserCap`). Raising this or the replica ceiling needs
-  # the account's limit raised first. The chart-owned app account below
-  # (`appUser`, yaadgaar #411) computes its cap from these knobs, but the pod
-  # does not connect as it until the cutover (ADR-1142 rule 9), so until then
-  # the operator's 20 still binds. NOT YET SAFE MID-ROLL on that account: a
-  # roll at the KEDA ceiling with `maxSurge: 1` runs 7 pods x 3 = 21, over 20.
+  # 3 PER REPLICA (ADR-1006). 3 x 6 (`autoscaling.maxReplicas`) = 18, plus a
+  # surge pod's 3, stays far inside 100 - 5. The CloudNativePG app role carries
+  # no connection limit of its own (`rolconnlimit` -1); `store` reads it at boot
+  # and refuses a pool that would pass one (ADR-1638, M16).
   maxConnections: 3
-  engineMaxConnections: 151
+  engineMaxConnections: 100
 
   # THE RESERVE ITSELF (ADR-0849). `yadgar-store` compiled this in as `5`
   # until v0.4.0 deleted it — the right number depends on the engine an
   # adopter runs and on what else connects to it, the same reasoning as
   # `engineMaxConnections` above.
   #
-  # MEASURED AGAINST MariaDB 11.8.9 (`max_connections=10`, `extra_port=0`,
-  # the image default): ten non-admin sessions fill it and the eleventh is
-  # refused with 1040; one session holding `CONNECTION ADMIN` (`SUPER`)
-  # still gets in, as the eleventh, and a second admin session is refused.
-  # So the engine's OWN reserve is one admin connection above
-  # `maxConnections`, and nothing for a non-admin operator — which is what 0
-  # here would leave. `store` refuses a zero value at boot (operator ruling
-  # 2026-10-03); chart/values.schema.json's own minimum is 1 to match.
+  # PostgreSQL's own `superuser_reserved_connections` (3 by default) serves a
+  # superuser alone, so it leaves nothing for a non-superuser operator — which
+  # is what 0 here would leave. `store` refuses a zero value at boot (operator
+  # ruling 2026-10-03); chart/values.schema.json's own minimum is 1 to match.
   engineOperatorReserve: 5
 
   # THE POOL'S OWN DURATIONS (ADR-0837). `yadgar-store` v0.4.0 deleted the
@@ -179,9 +149,9 @@ database:
   # once (D55), one migrates under the lock and the other waits this long.
   #
   # THE BOUND IS 1..590, and chart/values.schema.json is its one source:
-  #   - minimum 1, because MariaDB 11.8 answers GET_LOCK with a negative wait
-  #     with NULL at once and with 0 does not wait at all, so the second replica
-  #     would fail every rollout that migrates (measured; `store` refuses both);
+  #   - minimum 1, because `store`'s LockOptions refuses a shorter wait, and
+  #     PostgreSQL's `lock_timeout` of 0 would wait for ever on the advisory
+  #     lock;
   #   - maximum 590. NOTHING KILLS A WAITING POD: this chart ships no liveness
   #     or startup probe, and the readiness probe below only withholds traffic.
   #     What a long wait does reach is the Deployment's default
@@ -195,137 +165,63 @@ database:
   #     above it and not binding.
   migrationLockTimeoutSeconds: 60
 
-  # ── THE ENGINE ITSELF, WHICH THIS CHART CAN NOW CREATE ─────────────────────
+  # ── THE ENGINE ITSELF, WHICH THIS CHART CAN CREATE ──────────────────────────
   #
-  # OFF, AND THAT IS NOT A PREFERENCE. `k8s.mariadb.com/v1alpha1` is a CRD-backed
-  # group, so a chart that rendered this object by default would fail to install on
-  # every cluster that has not adopted mariadb-operator — the same reason
-  # `autoscaling.enabled` below defaults false for its ScaledObject. An adopter who
-  # runs the operator sets this true; one who brings their own engine — RDS, Aurora,
-  # Cloud SQL, Azure MySQL — leaves it false and points `host` above at it.
-  #
-  # TURNING IT ON WHILE `yadgarhq/deploy`'s `infra/databases/wiki-db.yaml` still
-  # exists puts TWO OWNERS ON ONE OBJECT NAME. Retiring that copy is filed with its
-  # own ordering, and this organisation keeps this toggle false meanwhile.
+  # OFF, AND THAT IS NOT A PREFERENCE. `postgresql.cnpg.io/v1` is a CRD-backed
+  # group, so a chart that rendered this object by default would fail to install
+  # on every cluster that has not adopted the CloudNativePG operator. An adopter
+  # who runs the operator sets this true; one who brings their own PostgreSQL —
+  # RDS, Cloud SQL, Azure Database for PostgreSQL — leaves it false and points
+  # `host` above at it.
   #
   # THE IDENTITY FIELDS ARE THE KEYS ABOVE, not a second set of their own: the
-  # instance's name is `host`, the database it bootstraps is `name`, its user is
-  # `user`, and the password it mints lands in `passwordSecret`. Two sources for one
-  # fact drift, and the drift shows up as a connection error rather than as a missing
-  # file.
+  # Cluster's name is `host` without `-rw`, the database it bootstraps is
+  # `name`, its owner is `user`, and the password CloudNativePG mints lands in
+  # `passwordSecret`. Two sources for one fact drift, and the drift shows up as
+  # a connection error rather than as a missing file.
   create: false
 
-  # THE GROUP-AND-VERSION STRING THE RENDER CHECK NAMES, recorded here beside the
-  # toggle so an operator upgrade that moved the version turns the check red rather
-  # than silently weakening it. Read off mariadb-operator at the version the estate
-  # pins, `ghcr.io/mariadb-operator/mariadb-operator:26.6.0`.
-  # `chart/templates/render-checks.yaml` passes the same string as a literal, because
-  # the suite reads the invocation's arguments off the template;
-  # `test_mariadb.py::test_the_render_check_names_the_group_the_values_file_records`
-  # is the gate that keeps the two one.
-  mariadbOperator:
-    apiVersion: k8s.mariadb.com/v1alpha1
+  # THE GROUP-AND-VERSION STRING THE RENDER CHECK NAMES, recorded beside the
+  # toggle. `chart/templates/render-checks.yaml` passes the same string as a
+  # literal; `test_cnpg.py` keeps the two one.
+  cnpgOperator:
+    apiVersion: postgresql.cnpg.io/v1
 
-  # ── THE APP ACCOUNT THIS CHART OWNS (yaadgaar #411, ADR-1142) ──────────────
-  #
-  # Rendered only while `create` above AND `createAppAccount` are both true. OFF
-  # BY DEFAULT, even where `create` is on: the parent chart sets `create: true`
-  # and keeps literal registries of every object it renders, so it turns this on
-  # in the PR that updates them, after this chart's pin lands.
-  createAppAccount: false
-  #
-  # What it renders: a MariaDB `User` and `Grant`
-  # for `appUser`, and a PreSync hook Job that creates `appPasswordSecret`
-  # once, when it is absent, and never reads, rotates or overwrites it.
-  # Before the hook, a cluster-scoped ValidatingAdmissionPolicy and binding
-  # (`templates/app-password-policy.yaml`, yaadgaar #566) limit the hook
-  # account to creating that one Secret. They need Kubernetes 1.30 or later
-  # and a deployer allowed to create cluster-scoped admission objects.
-  #
-  # THE POD DOES NOT USE IT YET. `DB_USER` and the mounted Secret stay `user`
-  # and `passwordSecret` until a separate cutover (ADR-1142 rule 9).
-  #
-  # The User's `maxUserConnections` is COMPUTED, never written here:
-  # (max(autoscaling.maxReplicas, replicaCount) + rollingUpdate.maxSurge)
-  #   x maxConnections + 1
-  # The max is taken whatever `autoscaling.enabled` says, so the cap covers the
-  # KEDA ceiling before autoscaling is on. A percentage `maxSurge` is rounded
-  # up against that replica count, as Kubernetes rounds it; an absent one is
-  # Kubernetes' own 25%. `templates/render-checks.yaml` refuses a result above
-  # `engineMaxConnections - engineOperatorReserve`.
-  #
-  # MUST DIFFER FROM `user`, `passwordSecret` and `instance.rootPasswordSecret`;
-  # a render check refuses each equality, and an empty value.
-  appUser: wiki_app
-  appPasswordSecret: wiki-db-app-password
-  appPasswordJob:
-    # curl and a shell, not kubectl: a `kubectl` image is distroless and
-    # cannot run the create-if-absent script, and the API is REST. The same
-    # image, at the same manifest-list digest, as `yadgarhq/platform`'s
-    # `bootstrap.image`. PINNED BY DIGEST: this Job mints a credential. The
-    # Job runs it as UID/GID 100 and needs `sh`, `curl`, `head`, `base64`,
-    # `tr` and `wc`. A value so a mirrored registry can move it.
-    # curlimages/curl:8.16.0
-    image: curlimages/curl@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6
-
-  # THE ENGINE-SIDE KNOBS. Each is rendered into the MariaDB object, and
-  # `test_mariadb.py` asserts that each one reaches it — a knob offered here that the
-  # template dropped is ADR-0569's defect exactly: a value somebody can see that is
-  # not the value that applies.
+  # THE ENGINE-SIDE KNOBS. Each is rendered into the Cluster, and `test_cnpg.py`
+  # asserts that each one reaches it.
   instance:
-    # 11.8 OR NEWER IS REQUIRED, not preferred: the boot capability probe runs
-    # VEC_DISTANCE_EUCLIDEAN over VEC_FromText and fails the pod when the engine
-    # cannot answer it. An older image starts and then refuses to serve, which is the
-    # loud failure — but pinning avoids it entirely.
-    image: mariadb:11.8.8
+    # PostgreSQL 17 (ADR-1638) on the one image yadgarhq builds for every
+    # CloudNativePG cluster in the estate (ADR-1821 D1; P10b, yaadgaar #1129;
+    # yadgarhq/actions `containers/cnpg-postgresql`). It carries pgvector and
+    # pg_textsearch, and wiki-db uses neither yet: nothing is preloaded and no
+    # extension is created until W9 adds the chunk index. A value, so a
+    # mirrored registry can move it. PINNED BY DIGEST beside the tag (D61). The
+    # tag must start with the PostgreSQL major and minor, because CloudNativePG
+    # reads the version from it.
+    image: ghcr.io/yadgarhq/cnpg-postgresql:17.12-202612251511@sha256:4d4962a4017d73da265455ef63442c77d6125aaa2a854f21cb0705e30440d2de
 
-    # ONE replica. More than one MariaDB replica means Galera, which is a different
-    # topology with its own failure modes. The two-replica invariant in this estate
-    # is about the SERVICES rather than the engine: it exists so client-side
-    # balancing and the migration race are reachable, and this module's own
-    # `replicaCount` exercises both against one engine.
+    # ONE instance. More instances are CloudNativePG streaming replicas; the
+    # two-replica invariant in this estate is about the SERVICES, and this
+    # module's own `replicaCount` exercises it against one engine.
     replicas: 1
 
     tls:
-      # WRITTEN OUT THOUGH IT IS ALREADY THE OPERATOR'S DEFAULT. This engine served
-      # TLS for a long time before anything said so, and the silence is what hid that
-      # it was not ENFORCING it. A file that states its posture cannot be misread by
-      # the next reader who greps for `tls:` and finds nothing.
-      enabled: true
-      # `required: true` IS THE LINE THAT CHANGES BEHAVIOUR. It sets
-      # `require_secure_transport = ON`, so an unencrypted connection over TCP is
-      # REFUSED rather than accepted. Nothing here loses by it: `sslMode` above
-      # defaults to `required`, so this module already negotiates TLS. THE HEALTH
-      # PROBES ARE UNAFFECTED — `require_secure_transport` exempts unix-socket
-      # connections and the operator's probes carry no `-h`. The same exemption means
-      # `kubectl exec` into the engine pod is NOT a test of this control.
+      # `required: true` REFUSES A CLEARTEXT TCP CONNECTION. It renders a
+      # `hostnossl all all all reject` rule after CloudNativePG's fixed rules and
+      # before its default rule.
+      # Nothing here loses by it: `sslMode` above defaults to `require`.
+      # Unix-socket connections (the operator's own probes) are not TCP and are
+      # unaffected.
       required: true
 
     storage:
       size: 1Gi
-      # EMPTY IS THE SHIPPED DEFAULT AND IT MEANS "the target cluster's default
-      # class", not "a missing value". An empty string renders NO `storageClassName`
-      # field at all, so the cluster's own default StorageClass binds the volume.
-      #
-      # IT USED TO SAY `standard`, AND THAT WAS THE TRAP. `standard` is kind's
-      # bundled local-path-provisioner and exists on no other cluster: an adopter
-      # installing this chart elsewhere got a PVC that sat `Pending` for ever, a pod
-      # that never scheduled, and nothing that refused — the silent shape.
-      #
-      # NAME YOUR OWN CLASS HERE IF YOU WANT ONE, and name it explicitly if the
-      # instance already exists: `storageClassName` is IMMUTABLE on a live MariaDB,
-      # so a render that dropped a class a live object carries has the webhook refuse
-      # the update.
+      # EMPTY MEANS "the target cluster's default class": it renders NO
+      # `storageClass` field, so the cluster's default StorageClass binds the
+      # volume. Name your own class here if you want one.
       className: ""
 
-    # THE SECRET THE OPERATOR MINTS THE ROOT PASSWORD INTO, and it is not the one the
-    # pod mounts — that is `passwordSecret` above. Nothing in this estate reads this
-    # one from a pod; it exists so the credential is created in-cluster and never
-    # passes through a commit (ADR-0517).
-    rootPasswordSecret: wiki-db-mariadb-root
-
-    # Development sizing. The ceiling on the reference machine is the NUMBER of
-    # database instances, which is why each one is kept small.
+    # Development sizing.
     resources:
       requests:
         cpu: 100m
@@ -335,7 +231,7 @@ database:
 
 # THE OTHER TRANSPORT THIS POD HAS, and the one `database.sslMode` says nothing
 # about. `sslMode` decides how this pod reaches its ENGINE; this decides what
-# `wiki` gets when it reaches this pod. That hop carries every wiki body and
+# `wiki` gets when it reaches this pod. That hop carries every wiki page and
 # every scope, and on a flat pod network it is readable by anyone on the network.
 #
 # PATHS AND A FLAG, NEVER AN ISSUER-SPECIFIC RESOURCE (D80). The chart names a
@@ -429,7 +325,7 @@ server:
     # yadgar-lifecycle reads it from v0.4.0; older releases ignore it.
     maxConnectionAgeSeconds: 1800
 
-# D68: scale on CONCURRENCY, not CPU. A -db waits on MariaDB and a logic service
+# D68: scale on CONCURRENCY, not CPU. A -db waits on its engine and a logic service
 # waits on its -db, so both saturate at low CPU — a CPU-driven HPA stays quiet
 # exactly when the system is in trouble.
 #

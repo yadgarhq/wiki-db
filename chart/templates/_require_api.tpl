@@ -17,7 +17,7 @@ with. The measurement behind this paragraph is recorded in LEDGER TASK 1063, whi
 also carries the obligation on the parent's suite at the plan's step 9: the only
 place distinctness can be asserted, and not yet written. So a reader today follows
 this pointer and lands somewhere real, and a reader after step 9 finds the suite
-where the wiki said it would be.
+where the task said it would be.
 
 THE MEASUREMENT IS NOT RESTATED HERE, and that is the rule rather than an omission.
 A version-pinned measurement written into a comment is a claim no suite re-runs, so
@@ -26,15 +26,15 @@ This paragraph already lost one sentence for being unverifiable. A measured one 
 nothing re-checks goes stale the same way.
 
 A TOGGLE GATES A RESOURCE; IT DOES NOT DIAGNOSE A MISSING PREREQUISITE. A toggle
-set true on a cluster with no mariadb-operator renders cleanly and then fails at
-apply with `no matches for kind MariaDB`, half-way through an install, naming a kind
+set true on a cluster with no CloudNativePG operator renders cleanly and then fails at
+apply with `no matches for kind Cluster`, half-way through an install, naming a kind
 rather than an operator somebody has to go and install. This partial is what makes
 the refusal happen before anything is applied, with the operator's name in it.
 
 WHAT IT PROVES, AND WHAT IT DOES NOT. `.Capabilities.APIVersions.Has` answers "is
 this API registered on the target". It NEVER answers "is a controller running". A
-cluster carrying mariadb-operator's CRDs with no operator pod renders, installs, and
-then leaves the MariaDB object sitting there unreconciled while the pod beside it
+cluster carrying CloudNativePG's CRDs with no operator pod renders, installs, and
+then leaves the Cluster object sitting there unreconciled while the pod beside it
 crash-loops on a Secret that is never minted. The controller half is the preflight
 Job `yadgarhq/platform` carries, and this chart does not carry one.
 
@@ -49,8 +49,8 @@ CALL IT WITH A DICT:
 
   {{- include "wiki-db.require-api" (dict
         "context"    $
-        "apiVersion" "k8s.mariadb.com/v1alpha1"
-        "operator"   "mariadb-operator"
+        "apiVersion" "postgresql.cnpg.io/v1"
+        "operator"   "cloudnative-pg"
         "toggle"     "database.create") }}
 */}}
 {{- define "wiki-db.require-api" -}}

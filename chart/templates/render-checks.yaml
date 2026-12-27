@@ -10,7 +10,7 @@ than letting it quietly exercise one fewer.
 
 EACH CHECK SITS BEHIND ITS OWN TOGGLE, AND THE TOGGLES ARE NOT OR-ED TOGETHER. An
 adopter who creates the database and does not autoscale is refused for
-mariadb-operator alone, and never for KEDA. `yadgarhq/platform` OR-s three toggles
+the CloudNativePG operator alone, and never for KEDA. `yadgarhq/platform` OR-s three toggles
 into one check because all three render objects from the SAME group; these two
 render objects from two groups that two different operators provide, so they are two
 checks.
@@ -21,14 +21,14 @@ only in `_require_api.tpl` would never fire. The definition is a partial; the CA
 has to sit in a rendered template. Do not tidy the two into one file.
 
 THE GROUP IS THE OPERATOR'S OWN, and here that needs no argument the way Envoy
-Gateway's did in `yadgarhq/platform`: `k8s.mariadb.com/v1alpha1` is registered by
-mariadb-operator and by nothing else, so there is no sibling specification a check
-could name by mistake. The string is a LITERAL here because
+Gateway's did in `yadgarhq/platform`: `postgresql.cnpg.io/v1` is registered by
+the CloudNativePG operator and by nothing else, so there is no sibling specification
+a check could name by mistake. The string is a LITERAL here because
 `scripts/tests/test_render_checks.py` reads these arguments off the template to
 count and exercise the checks; it is RECORDED a second time in `values.yaml` under
-`database.mariadbOperator.apiVersion`, beside the toggle, and the gate that keeps
+`database.cnpgOperator.apiVersion`, beside the toggle, and the gate that keeps
 the two one is
-`test_mariadb.py::test_the_render_check_names_the_group_the_values_file_records`.
+`test_cnpg.py::test_the_render_check_names_the_group_the_values_file_records`.
 
 THE TOGGLE IS OPT-IN, which is what makes this check legal at all. A render check
 may only ever sit behind a default-false toggle: `Has` is false for every CRD-backed
@@ -39,11 +39,11 @@ offline render in the estate.
 THE SHAPE OF `database.create`, REFUSED BEFORE ANY TOGGLE READS IT.
 
 DECLARED FIRST IN THIS FILE, AND THAT IS THE POINT. Everything below this block, and
-`templates/mariadb.yaml` beside it, gates on `{{ if .Values.database.create }}` — a
+`templates/cluster.yaml` beside it, gates on `{{ if .Values.database.create }}` — a
 BARE TRUTHINESS TEST, which is FAIL-OPEN on a string. Measured on helm 3.20.2 and
 4.3.0, identically, over ten writable shapes:
 
-  false, 0, null, {}, []   render no MariaDB
+  false, 0, null, {}, []   render no Cluster
   true                     renders one
   "false", "no", "true", 1 render one
 
@@ -93,54 +93,79 @@ eleven-shape table beside it is the gate on this block.
       "wiki-db: `database.create` is absent. This chart's `values.yaml` declares it false, so "
       "it is missing only when a values file wrote `create:` with NO VALUE — helm deletes a "
       "null-valued key a chart declares and restores no default. Write `database.create: "
-      "false` to leave the MariaDB instance uncreated, or `true` to create it.")) }}
+      "false` to leave the PostgreSQL Cluster uncreated, or `true` to create it.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.database.create) }}
 {{- fail (printf (join "" (list
       "wiki-db: `database.create` must be true or false and is %s (%s). A string, number, map "
       "or list here is not a toggle: the template gates on bare truthiness, so \"false\", "
-      "\"no\", \"true\" and 1 all CREATE a MariaDB instance while {}, 0 and [] do not, and "
+      "\"no\", \"true\" and 1 all CREATE a PostgreSQL Cluster while {}, 0 and [] do not, and "
       "nothing tells you which one you wrote. Write the bare word `true` or `false`."))
       (kindOf .Values.database.create) (toJson .Values.database.create)) }}
 {{- end }}
 {{- if .Values.database.create }}
 {{- /*
-THE HOST MUST BE A DNS-1035 LABEL OF AT MOST 52 CHARACTERS WHILE `database.create` IS
-TRUE (yaadgaar 385). `templates/mariadb.yaml` names the MariaDB object from
-`database.host`, and `templates/deployment.yaml` hands the pod the same key, so a
-values edit moves both sides and no contract check can see the mismatch. An external
-endpoint such as an RDS host name is a dotted name: it renders an object that is
-invalid as a name or, worse, a second empty engine beside the real one.
-WHY DNS-1035: mariadb-operator v26.6.0 (the version `yadgarhq/platform` vendors) names
-a Service after the CR (`internal/controller/mariadb_controller.go:639`
-`reconcileDefaultService`, key `client.ObjectKeyFromObject(mariadb)`), and a Service
-name must start with a letter.
-WHY 52: the same controller names the StatefulSet after the CR (`:418`, `:431`).
-Kubernetes (v1.36.1, the kind cluster's version) labels each of its pods
-`controller-revision-hash: <statefulset>-<hash>` (`pkg/controller/history/
-controller_history.go:100`, `:127`; `pkg/controller/statefulset/
-stateful_set_utils.go:505`), the hash is an encoded uint32 of up to 10 characters
-(`controller_history.go:145`), and a label value is at most 63: 63 - 11 = 52. The
-operator's own suffixes on this CR's shape are shorter: `-internal` (headless Service,
-`api/v1alpha1/mariadb_keys.go:203`) gives 54. `-secondary`, `-primary`, `-metrics`,
-`-maxscale`, `-pb-*`, `-recovery`, `-bootstrap-staging` and `-restore` name objects
-for replication, metrics, MaxScale, physical backup, Galera and restore, none of
-which this template enables; `-pb-scaleout` (51) would bind if it ever did.
+THE HOST MUST BE `<cluster>-rw`, AND `<cluster>` A DNS-1035 LABEL OF AT MOST 50
+CHARACTERS, WHILE `database.create` IS TRUE (yaadgaar 385's rule, carried from
+tag-db). `templates/cluster.yaml` names the Cluster from `database.host` without its
+`-rw`, and `templates/deployment.yaml` hands the pod the same key, so a values edit
+moves both sides and no contract check can see the mismatch. An external endpoint
+such as an RDS host name is a dotted name: it would render an invalid object name or,
+worse, a second empty engine beside the real one.
+
+WHY `-rw`: CloudNativePG names the read-write Service `<cluster>-rw`, and that is the
+Service the pod must reach to write.
+
+WHY 50: CloudNativePG names each instance pod and its volume `<cluster>-<n>`, and its
+Services and Secrets `<cluster>-rw`, `-ro`, `-r`, `-app`, `-superuser`, `-ca`,
+`-server` and `-replication`. The longest, `-replication`, is 12 characters: 63 - 12
+= 51, and 50 keeps one in hand for a two-digit instance pod's revision label.
+
+THE PASSWORD SECRET MUST BE `<cluster>-app`: CloudNativePG writes the owner's
+password there, key `password`, and the pod mounts `database.passwordSecret`. A
+second name would mount a Secret nothing writes.
 */ -}}
 {{- $host := .Values.database.host }}
-{{- if not (and (kindIs "string" $host) (le (len $host) 52) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $host)) }}
+{{- $cluster := "" }}
+{{- if kindIs "string" $host }}{{- $cluster = trimSuffix "-rw" $host }}{{- end }}
+{{- if not (and (kindIs "string" $host) (hasSuffix "-rw" $host) (le (len $cluster) 50) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $cluster)) }}
 {{- fail (printf (join "" (list
-      "wiki-db: `database.create` is true, so the chart creates the MariaDB instance and names "
-      "it from `database.host`, which must then be one DNS-1035 label (lowercase letters, "
-      "digits and `-`, starting with a letter, at most 52 characters, no dots) and is %s. To use an external "
-      "database such as RDS or Cloud SQL, set `database.create: false` and keep the "
-      "endpoint in `database.host`."))
+      "wiki-db: `database.create` is true, so the chart creates the PostgreSQL Cluster and "
+      "names it from `database.host` without its `-rw` suffix. `database.host` must then be "
+      "`<cluster>-rw`, the read-write Service CloudNativePG creates, where `<cluster>` is one "
+      "DNS-1035 label (lowercase letters, digits and `-`, starting with a letter, at most 50 "
+      "characters, no dots), and it is %s. To use an external database such as RDS or Cloud "
+      "SQL, set `database.create: false` and keep the endpoint in `database.host`."))
       (toJson $host)) }}
+{{- end }}
+{{- /*
+THE CLUSTER'S NAME MUST NOT BE THE CHART'S SERVICEACCOUNT NAME. CloudNativePG adopts an
+existing ServiceAccount named after the Cluster, and its instance and initdb pods do not
+set `automountServiceAccountToken` themselves. `templates/serviceaccount.yaml` renders
+`{{ .Chart.Name }}` with the token off, so a Cluster of that name gets pods with no API
+token: the instance manager cannot reach the API server and the Cluster never bootstraps.
+*/ -}}
+{{- if eq $cluster .Chart.Name }}
+{{- fail (printf (join "" (list
+      "wiki-db: `database.create` is true and `database.host` %s names a Cluster %s, which is "
+      "also the name of this chart's ServiceAccount (token mounting off). CloudNativePG adopts a "
+      "ServiceAccount named after its Cluster, its pods set no token mount of their own, and "
+      "the Cluster never bootstraps. Name the Cluster something else: set `database.host` to "
+      "`wiki-db-pg-rw` and `database.passwordSecret` to `wiki-db-pg-app`."))
+      (toJson $host) (toJson $cluster)) }}
+{{- end }}
+{{- if ne (toString .Values.database.passwordSecret) (printf "%s-app" $cluster) }}
+{{- fail (printf (join "" (list
+      "wiki-db: `database.create` is true, so CloudNativePG writes the database owner's "
+      "password into the Secret %s, and the pod must mount that one. `database.passwordSecret` "
+      "is %s. Set it to %s."))
+      (toJson (printf "%s-app" $cluster)) (toJson .Values.database.passwordSecret)
+      (toJson (printf "%s-app" $cluster))) }}
 {{- end }}
 {{- include "wiki-db.require-api" (dict
       "context" $
-      "apiVersion" "k8s.mariadb.com/v1alpha1"
-      "operator" "mariadb-operator"
+      "apiVersion" "postgresql.cnpg.io/v1"
+      "operator" "cloudnative-pg"
       "toggle" "database.create") }}
 {{- end }}
 
@@ -462,7 +487,7 @@ above 65535, the largest TCP port, and below 1: port 0 listens on nothing. The f
 counts (`replicaCount`, `autoscaling.minReplicas`, `autoscaling.maxReplicas` and, while
 `database.create` is true, `database.instance.replicas`) are also refused above 2147483647,
 the int32 field Kubernetes stores a replica count in (yaadgaar 482); `templates/deployment.yaml`,
-`scaledobject.yaml` and `mariadb.yaml` render them through `int64`, so a values-file 1000000
+`scaledobject.yaml` and `cluster.yaml` render them through `int64`, so a values-file 1000000
 prints `1000000` and not `1e+06`. This block comes last: `database` and `autoscaling` are
 confirmed maps by the blocks above, so a missing key reads as nil and is refused too.
 
@@ -483,9 +508,8 @@ regex is ever loosened. The number 0 is not refused. `topologySpread.maxSkew` is
 `if`, not `with`, and its floor of 1 already refuses "0", so it is not marked.
 `topologySpread.maxSkew` is read only while `topologySpread` is a map and `enabled` is
 true, so a bad skew in a spread that is off changes nothing and is not refused.
-`database.instance.replicas` is refused below 1 (yaadgaar 645): `replicas: 0` renders a MariaDB
-with no pods. The floor is 1 and not 3, because `values.yaml` and the MariaDB plan keep one
-replica and name no Galera minimum.
+`database.instance.replicas` is refused below 1 (yaadgaar 645): `replicas: 0` renders a
+Cluster with no instances. The floor is 1, because `values.yaml` keeps one instance.
 */}}
 {{- $checks := dict
       "database.port" .Values.database.port
@@ -544,7 +568,7 @@ replica and name no Galera minimum.
 {{- fail (printf "wiki-db: `topologySpread.maxSkew` must be at least 1, because the API requires it greater than zero, and is %s." (toJson $value)) }}
 {{- end }}
 {{- if and (eq $key "database.instance.replicas") (lt (int64 $value) 1) }}
-{{- fail (printf "wiki-db: `database.instance.replicas` must be at least 1 while `database.create` is true, because a MariaDB with no replica is a database with no pods, and is %s." (toJson $value)) }}
+{{- fail (printf "wiki-db: `database.instance.replicas` must be at least 1 while `database.create` is true, because a Cluster with no instance is a database with no pods, and is %s." (toJson $value)) }}
 {{- end }}
 {{- if and (ne $key "database.port") (ne $key "database.maxConnections") (ne $key "database.engineMaxConnections") (not (hasKey $ceiling $key)) (gt (int64 $value) 2147483647) }}
 {{- fail (printf "wiki-db: `%s` must be at most 2147483647, the largest value of the int32 field Kubernetes stores a replica count in, and is %s." $key (toJson $value)) }}
@@ -577,181 +601,26 @@ KEDA takes a `maxReplicaCount` below its `minReplicaCount` without a word. Equal
 {{- end }}
 {{- end }}
 {{- /*
-THE MARIADB INSTANCE'S OWN KNOBS (yaadgaar #595), behind `database.create`, the toggle
-that renders the MariaDB they configure. `templates/mariadb.yaml` reads `database.instance.image`
-and the rest of the block, and names the root-password Secret from
-`database.instance.rootPasswordSecret`. The schema leaves both keys untyped, so
-neither it nor any arm above stopped:
-
-  - a missing or null `database.instance`, which died inside `mariadb.yaml` with a bare
-    template trace that names no key;
-  - a `database.instance` that is not a map, which died the same way;
-  - a missing or null `rootPasswordSecret`, which rendered `rootPasswordSecretKeyRef.name:`
-    EMPTY, and an empty or non-DNS-1123 one, which rendered a Secret name the operator
-    cannot resolve. mariadb-operator would wait for a Secret it never finds, at apply time.
-
-These arms are the ONLY guard for these keys: the schema precedes none of them, and
-they stay the floor under `--skip-schema-validation` if it ever does (ADR-1150).
-Nested so each arm reads only what the arm above confirmed: `len` and `regexMatch` raise on
-a non-string, and `.rootPasswordSecret` raises on a non-map.
-Placed BEFORE the app account's own read of `instance.rootPasswordSecret` below, which runs only
-with `database.createAppAccount` on: a null block is refused here by name, not raised there.
+THE CLUSTER'S OWN KNOBS (yaadgaar #595's rule, carried from tag-db), behind
+`database.create`, the toggle that renders the Cluster they configure.
+`templates/cluster.yaml` reads `database.instance.image` and the rest of the block. The
+schema leaves the block untyped, so neither it nor any arm above stopped a missing,
+null or non-map `database.instance`, which would die inside `cluster.yaml` with a bare
+template trace that names no key.
 */}}
 {{- if .Values.database.create }}
 {{- $instance := .Values.database.instance }}
 {{- if kindIs "invalid" $instance }}
 {{- fail (join "" (list
       "wiki-db: `database.instance` is absent while `database.create` is true. The chart renders the "
-      "MariaDB instance's image, TLS, storage and resources from it. `values.yaml` declares the block, "
+      "PostgreSQL Cluster's image, TLS, storage and resources from it. `values.yaml` declares the block, "
       "so it is missing only when a values file wrote `instance:` with NO VALUE: helm deletes a "
       "null-valued key a chart declares and restores no default. Restore the block, or set "
       "`database.create: false`.")) }}
 {{- else if not (kindIs "map" $instance) }}
 {{- fail (printf (join "" (list
       "wiki-db: `database.instance` must be a map while `database.create` is true, and is %s (%s). "
-      "The chart renders the MariaDB instance's image, TLS, storage and resources from its keys."))
+      "The chart renders the PostgreSQL Cluster's image, TLS, storage and resources from its keys."))
       (kindOf $instance) (toJson $instance)) }}
-{{- else }}
-{{- $root := $instance.rootPasswordSecret }}
-{{- if kindIs "invalid" $root }}
-{{- fail (join "" (list
-      "wiki-db: `database.instance.rootPasswordSecret` is absent while `database.create` is true. It names "
-      "the Secret mariadb-operator mints the MariaDB root password into, and an empty name renders "
-      "`rootPasswordSecretKeyRef.name` blank. Write the Secret's name, a DNS-1123 subdomain.")) }}
-{{- else if not (kindIs "string" $root) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.instance.rootPasswordSecret` must be a string while `database.create` is true, "
-      "and is %s (%s). It names a Secret. Write the name as a string; with `--set`, use `--set-string`."))
-      (kindOf $root) (toJson $root)) }}
-{{- else if eq $root "" }}
-{{- fail (join "" (list
-      "wiki-db: `database.instance.rootPasswordSecret` is empty while `database.create` is true. It names "
-      "the Secret mariadb-operator mints the MariaDB root password into, and an empty name renders "
-      "`rootPasswordSecretKeyRef.name` blank. Write the Secret's name, a DNS-1123 subdomain.")) }}
-{{- else if not (and (le (len $root) 253) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $root)) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.instance.rootPasswordSecret` must be a DNS-1123 subdomain (lowercase letters, "
-      "digits, `-` and `.`, at most 253 characters), and is %s. It names a Secret."))
-      (toJson $root)) }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- /*
-THE APP ACCOUNT (yaadgaar #411, ADR-1142 rules 1, 2, 5 and 6), behind `database.create`,
-the toggle that renders it. Placed after the whole-number check above, so the knobs the
-cap is computed from are confirmed whole numbers.
-
-  - `appUser` and `appPasswordSecret` must be non-empty strings. `kindIs "string"` comes
-    before any `eq`, because `eq` between a string and a number is a raise, not a refusal.
-  - `appUser` must match `^[a-z][a-z0-9_]{0,31}$`, a MariaDB user name with no quote.
-  - `appUser` must differ from `user`, and `appPasswordSecret` from `passwordSecret`:
-    two accounts on one password, or one account under two caps, is what ADR-1142 rules
-    out.
-  - `appPasswordSecret` must differ from `instance.rootPasswordSecret`. The operator
-    mints the root password into that Secret, under the same `password` key, with
-    `generate: true`. The hook, and the admission policy that allows it exactly that
-    one name (yaadgaar #566), would otherwise pre-seed the root password.
-  - `appPasswordSecret` must be a DNS-1123 subdomain: it is a Secret name, and it is
-    written into the hook Job's script, so only a name's characters may reach it.
-  - `appPasswordJob.image` must be pinned by digest: that Job mints a credential.
-  - The computed `maxUserConnections` must fit `engineMaxConnections - engineOperatorReserve`,
-    the same headroom `yadgar-store` checks the pool against at boot.
-
-BEHIND BOTH TOGGLES. `database.createAppAccount` defaults false even where `database.create`
-is on, because the parent chart sets `create: true` and keeps literal registries of every
-object it renders: its `pre_pin_parent` gate could never pass a pin that added objects at
-its settings. The parent turns `createAppAccount` on in the PR that updates those literals.
-The toggle's own shape is guarded first, behind `create`, by ADR-0797/ADR-0850's two-part
-test: `"false"` would otherwise read as ON.
-
-Not counted by `scripts/tests/test_render_checks.py`'s `EXPECTED_RENDER_CHECKS`: these are
-value checks, like the `server.limits` ones above.
-*/}}
-{{- if .Values.database.create }}
-{{- if not (hasKey .Values.database "createAppAccount") }}
-{{- fail (join "" (list
-      "wiki-db: `database.createAppAccount` is absent. This chart's `values.yaml` declares it "
-      "false, so it is missing only when a values file wrote `createAppAccount:` with NO VALUE "
-      "— helm deletes a null-valued key a chart declares and restores no default. Write "
-      "`database.createAppAccount: false` to leave the app account uncreated, or `true`.")) }}
-{{- end }}
-{{- if not (kindIs "bool" .Values.database.createAppAccount) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.createAppAccount` must be true or false and is %s (%s). The "
-      "templates gate on bare truthiness, so \"false\" would CREATE the app account. "
-      "Write the bare word `true` or `false`."))
-      (kindOf .Values.database.createAppAccount) (toJson .Values.database.createAppAccount)) }}
-{{- end }}
-{{- end }}
-{{- if and .Values.database.create .Values.database.createAppAccount }}
-{{- $db := .Values.database }}
-{{- range $key := list "appUser" "appPasswordSecret" }}
-{{- $value := get $db $key }}
-{{- if not (and (kindIs "string" $value) $value) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.%s` must be a non-empty string while `database.create` is true, "
-      "and is %s (%s). The chart renders the app account's User and its password Secret "
-      "from it (ADR-1142)."))
-      $key (kindOf $value) (toJson $value)) }}
-{{- end }}
-{{- end }}
-{{- /* Nested: `helm lint` logs a `fail` and keeps going, and `eq` on a non-string raises. */}}
-{{- if and (kindIs "string" $db.appUser) (kindIs "string" $db.appPasswordSecret) }}
-{{- if not (regexMatch "^[a-z][a-z0-9_]{0,31}$" $db.appUser) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.appUser` must be a MariaDB user name of 1 to 32 characters: a "
-      "lowercase letter, then lowercase letters, digits or `_`. It is %s. No quote or other "
-      "character may reach the account the operator creates from it."))
-      (toJson $db.appUser)) }}
-{{- end }}
-{{- if eq $db.appUser (toString $db.user) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.appUser` (%s) must differ from `database.user`. `database.user` is "
-      "the account mariadb-operator creates with its own cap of 20; the app account is a "
-      "second one with a computed cap (ADR-1142 rule 1)."))
-      (toJson $db.appUser)) }}
-{{- end }}
-{{- if eq $db.appPasswordSecret (toString $db.passwordSecret) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.appPasswordSecret` (%s) must differ from `database.passwordSecret`. "
-      "Sharing it would give two accounts one password (ADR-1142 rule 2)."))
-      (toJson $db.appPasswordSecret)) }}
-{{- end }}
-{{- if eq $db.appPasswordSecret (toString $db.instance.rootPasswordSecret) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.appPasswordSecret` (%s) must differ from `database.instance.rootPasswordSecret`. "
-      "mariadb-operator mints the root password into that Secret under the same `password` key, "
-      "so the hook, which the admission policy allows to create exactly that name, could pre-seed "
-      "the root password (yaadgaar #566)."))
-      (toJson $db.appPasswordSecret)) }}
-{{- end }}
-{{- if not (and (le (len $db.appPasswordSecret) 253) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $db.appPasswordSecret)) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.appPasswordSecret` must be a DNS-1123 subdomain (lowercase letters, "
-      "digits, `-` and `.`, at most 253 characters), and is %s. It names a Secret."))
-      (toJson $db.appPasswordSecret)) }}
-{{- end }}
-{{- end }}
-{{- $image := "" }}
-{{- if kindIs "map" $db.appPasswordJob }}
-{{- $image = $db.appPasswordJob.image }}
-{{- end }}
-{{- if not (and (kindIs "string" $image) (regexMatch "^[^@[:space:]]+@sha256:[0-9a-f]{64}$" $image)) }}
-{{- fail (printf (join "" (list
-      "wiki-db: `database.appPasswordJob.image` must be pinned by digest "
-      "(`<repository>@sha256:<64 hex>`), and is %s. The hook Job it names mints the app "
-      "account's password, and a tag is a moving pointer."))
-      (toJson $image)) }}
-{{- end }}
-{{- $cap := include "wiki-db.appMaxUserConnections" . | int64 }}
-{{- $headroom := sub (int64 $db.engineMaxConnections) (int64 $db.engineOperatorReserve) }}
-{{- if gt $cap $headroom }}
-{{- fail (printf (join "" (list
-      "wiki-db: the app account's maxUserConnections, %d = (max(autoscaling.maxReplicas, "
-      "replicaCount) + rollingUpdate.maxSurge) x database.maxConnections + 1, is above "
-      "`database.engineMaxConnections` - `database.engineOperatorReserve` = %d. The engine "
-      "could not serve every connection the account may open. Lower the pool or the "
-      "replica knobs, or raise the engine's ceiling (ADR-1142 rule 6)."))
-      $cap $headroom) }}
 {{- end }}
 {{- end }}

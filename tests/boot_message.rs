@@ -2,7 +2,7 @@
 //!
 //! `main` used to return `Result<(), Box<dyn Error>>`, and Rust prints a `main`
 //! that returns `Err` with DEBUG: a `BootError` came out as its variant name —
-//! `ObsoleteRequireTls`, `MigrationLockWait { .. }` — and even a sentence came
+//! `MigrationLockWait { .. }` — and even a sentence came
 //! out quoted and escaped. `main` now calls `run()` and prints `Error: {e}` with
 //! Display, which is what these tests hold: the sentence names the knob and says
 //! what to set, which is the whole of what ADR-0569 asks a refusal to carry. `boot`'s unit tests prove the sentences
@@ -40,21 +40,6 @@ fn refusal(vars: &[(&str, &str)]) -> String {
     stderr
 }
 
-/// `pool_config` refuses this key before reading any other, so nothing else
-/// needs to be set. Its variant has no fields: Debug prints the bare name.
-#[test]
-fn the_obsolete_tls_key_is_refused_with_its_sentence_not_its_variant_name() {
-    let stderr = refusal(&[("DB_REQUIRE_TLS", "true")]);
-    assert!(
-        stderr.contains("Set DB_SSL_MODE"),
-        "the refusal must tell the operator what to set: {stderr}"
-    );
-    assert!(
-        !stderr.contains("ObsoleteRequireTls"),
-        "the operator got the Debug variant name, not the sentence: {stderr}"
-    );
-}
-
 /// `DB_PORT` is the first PARSED knob `pool_config` reads, so a malformed
 /// value there needs only `DB_HOST` set beside it to reach its own refusal
 /// (ledgers 1257, 748; card C-DB1). Today's `Int(#[from] ParseIntError)`
@@ -87,12 +72,12 @@ fn a_malformed_db_port_names_the_variable_and_the_chart_key() {
 fn an_unset_db_engine_operator_reserve_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
-        ("DB_PORT", "13306"),
+        ("DB_PORT", "15432"),
         ("DB_NAME", "wiki_fixture"),
         ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
-        ("DB_ENGINE_MAX_CONNECTIONS", "200"),
+        ("DB_ENGINE_MAX_CONNECTIONS", "100"),
     ]);
     assert!(
         stderr.contains("DB_ENGINE_OPERATOR_RESERVE"),
@@ -111,12 +96,12 @@ fn an_unset_db_engine_operator_reserve_names_the_variable_and_the_chart_key() {
 fn a_malformed_db_acquire_timeout_seconds_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
-        ("DB_PORT", "13306"),
+        ("DB_PORT", "15432"),
         ("DB_NAME", "wiki_fixture"),
         ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
-        ("DB_ENGINE_MAX_CONNECTIONS", "200"),
+        ("DB_ENGINE_MAX_CONNECTIONS", "100"),
         ("DB_ENGINE_OPERATOR_RESERVE", "5"),
         ("DB_ACQUIRE_TIMEOUT_SECONDS", "abc"),
     ]);
@@ -146,17 +131,17 @@ fn a_malformed_db_acquire_timeout_seconds_names_the_variable_and_the_chart_key()
 fn an_unset_listen_tls_enabled_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
-        ("DB_PORT", "13306"),
+        ("DB_PORT", "15432"),
         ("DB_NAME", "wiki_fixture"),
         ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
-        ("DB_ENGINE_MAX_CONNECTIONS", "200"),
+        ("DB_ENGINE_MAX_CONNECTIONS", "100"),
         ("DB_ENGINE_OPERATOR_RESERVE", "5"),
         ("DB_ACQUIRE_TIMEOUT_SECONDS", "25"),
         ("DB_IDLE_TIMEOUT_SECONDS", "600"),
         ("DB_MAX_LIFETIME_SECONDS", "1800"),
-        ("DB_SSL_MODE", "verify-identity"),
+        ("DB_SSL_MODE", "verify-full"),
         ("DB_MIGRATION_LOCK_TIMEOUT_SECONDS", "60"),
     ]);
     assert!(
@@ -178,17 +163,17 @@ fn an_unset_listen_tls_enabled_names_the_variable_and_the_chart_key() {
 fn an_unset_listen_tls_client_auth_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
-        ("DB_PORT", "13306"),
+        ("DB_PORT", "15432"),
         ("DB_NAME", "wiki_fixture"),
         ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
-        ("DB_ENGINE_MAX_CONNECTIONS", "200"),
+        ("DB_ENGINE_MAX_CONNECTIONS", "100"),
         ("DB_ENGINE_OPERATOR_RESERVE", "5"),
         ("DB_ACQUIRE_TIMEOUT_SECONDS", "25"),
         ("DB_IDLE_TIMEOUT_SECONDS", "600"),
         ("DB_MAX_LIFETIME_SECONDS", "1800"),
-        ("DB_SSL_MODE", "verify-identity"),
+        ("DB_SSL_MODE", "verify-full"),
         ("DB_MIGRATION_LOCK_TIMEOUT_SECONDS", "60"),
         ("LISTEN_TLS_ENABLED", "0"),
     ]);
@@ -217,17 +202,17 @@ fn an_unset_listen_tls_client_auth_names_the_variable_and_the_chart_key() {
 fn an_unusable_migration_lock_wait_is_refused_naming_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
-        ("DB_PORT", "13306"),
+        ("DB_PORT", "15432"),
         ("DB_NAME", "wiki_fixture"),
         ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
-        ("DB_ENGINE_MAX_CONNECTIONS", "200"),
+        ("DB_ENGINE_MAX_CONNECTIONS", "100"),
         ("DB_ENGINE_OPERATOR_RESERVE", "5"),
         ("DB_ACQUIRE_TIMEOUT_SECONDS", "25"),
         ("DB_IDLE_TIMEOUT_SECONDS", "600"),
         ("DB_MAX_LIFETIME_SECONDS", "1800"),
-        ("DB_SSL_MODE", "verify-identity"),
+        ("DB_SSL_MODE", "verify-full"),
         ("DB_MIGRATION_LOCK_TIMEOUT_SECONDS", "0"),
     ]);
     assert!(
@@ -252,17 +237,17 @@ fn an_unusable_migration_lock_wait_is_refused_naming_the_variable_and_the_chart_
 fn an_unset_listen_max_concurrent_streams_names_the_variable_and_the_chart_key() {
     let stderr = refusal(&[
         ("DB_HOST", "engine.example.invalid"),
-        ("DB_PORT", "13306"),
+        ("DB_PORT", "15432"),
         ("DB_NAME", "wiki_fixture"),
         ("DB_USER", "wiki_fixture_user"),
         ("DB_MAX_CONNECTIONS", "4"),
         ("REPLICAS", "3"),
-        ("DB_ENGINE_MAX_CONNECTIONS", "200"),
+        ("DB_ENGINE_MAX_CONNECTIONS", "100"),
         ("DB_ENGINE_OPERATOR_RESERVE", "5"),
         ("DB_ACQUIRE_TIMEOUT_SECONDS", "25"),
         ("DB_IDLE_TIMEOUT_SECONDS", "600"),
         ("DB_MAX_LIFETIME_SECONDS", "1800"),
-        ("DB_SSL_MODE", "verify-identity"),
+        ("DB_SSL_MODE", "verify-full"),
         ("DB_MIGRATION_LOCK_TIMEOUT_SECONDS", "60"),
         ("LISTEN_TLS_ENABLED", "0"),
         ("LISTEN_TLS_CLIENT_AUTH", "off"),

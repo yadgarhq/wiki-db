@@ -1,175 +1,111 @@
 # wiki-db
 
-**This is `yadgarhq/module-template-db`, a GitHub template repository.** It
-holds the wiki of a **`-db` twin**: the only writer of its store. It has
-boot (probe, migrate, then listen, D69), required knobs, serving TLS, the drain
-on SIGTERM, the certificate rotation watch, and a chart with its MariaDB. It
-holds no domain code, no migration, and serves no RPC. Its twin, the wiki
-of a logic module, is
-[`yadgarhq/module-template`](https://github.com/yadgarhq/module-template). It
-is copied from `yadgarhq/task-db`, with task-db's domain code removed
-(ADR-1617).
+The `wiki` module's **`-db` twin**: the only writer of wiki pages, serving
+`yadgar.wiki.v1.WikiDbService` over gRPC on **PostgreSQL 17 or later**. Only
+`wiki` calls it (D4). It holds no business rules — the boundary is the job.
 
 Decisions in [`yadgarhq/docs`](https://github.com/yadgarhq/docs): D4 (the twin as
 connection concentrator), D5 (one call, one transaction), D7 (capabilities, not
-SQL dialects), D69 (the probe), D70 (how the protos get here).
+SQL dialects), D69 (the boot check), D70 (how the protos get here), ADR-1633
+(the wiki module), ADR-1638 (PostgreSQL). The build plan is
+`plans/the-wiki-module.md`.
 
-## Create a module from this template
+## What this release serves
 
-The estate's modules come in twins (D4). A logic module comes from
-[`yadgarhq/module-template`](https://github.com/yadgarhq/module-template), and
-its `-db` comes from
-[`yadgarhq/module-template-db`](https://github.com/yadgarhq/module-template-db)
-(ADR-1617). A logic module with no store (for example `llm`) uses only the
-first template.
+Stage W2 of the plan: boot, TLS, the schema and the chart. Every one of the nine
+`WikiDbService` RPCs answers `UNIMPLEMENTED`, and the message names the RPC. W3
+serves create and the three reads; W4 serves update, delete, the two history
+reads and `LookupWrite`.
 
-### 1. Create the repositories
+| Migration | Name                       | What it does                                                                                                                                     |
+| --------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1         | `create_wiki_page`         | The page row: `Meta` columns, `name` (`COLLATE "C"`, may be empty), `title`, `content TEXT`, `content_bytes`; the `(project_id, name, id)` index |
+| 2         | `create_wiki_page_version` | One row per page version, primary key `(page_id, version)`, with no foreign key to `wiki_page`                                                   |
+| 3         | `wiki_write_claim`         | The idempotency claim table, in `yadgar-store`'s PostgreSQL claim-unit shape (ADR-1620); `idem_key` is `VARCHAR(255)`, fingerprints 32 bytes     |
 
-```bash
-gh repo create yadgarhq/<module>    --public --template yadgarhq/module-template
-gh repo create yadgarhq/<module>-db --public --template yadgarhq/module-template-db
-```
+Ids, names and keys are `COLLATE "C"`: byte equality (ADR-1808, ADR-1670) and
+byte order. Migrations are appended, never edited; `tests/migrations_frozen.rs`
+pins each digest.
 
-Clone each one into `/tmp`, then install its hooks before the first edit:
+## The protos are vendored, not fetched
 
-```bash
-git clone git@github.com:yadgarhq/<module>.git /tmp/<module> && cd /tmp/<module>
-pre-commit install --install-hooks
-```
-
-### 2. Rename the wiki token
-
-The word `wiki` is the placeholder for the module name. It occurs in
-five spellings. Set each spelling of the new name, then run the block in the
-repository root. The block applies the replacements in this order, because
-`wiki` is part of every other spelling.
-
-| token    | meaning                                        | example for `agent-prompt` |
-| -------- | ---------------------------------------------- | -------------------------- |
-| `wikiDb` | the chart key of the `-db` twin (camel case)   | `agentPromptDb`            |
-| `WikiDb` | a Rust type or proto service name (Pascal)     | `AgentPromptDb`            |
-| `WIKI`   | an environment variable prefix                 | `AGENT_PROMPT`             |
-| `wiki_`  | a Rust identifier, crate path or database name | `agent_prompt_`            |
-| `wiki`   | the module, crate, chart and Service name      | `agent-prompt`             |
+`proto/` is a **subset** of [`yadgarhq/proto`](https://github.com/yadgarhq/proto),
+exported at the tag in `PROTO_VERSION` for the packages in `PROTO_PATHS`.
 
 ```bash
-kebab=agent-prompt snake=agent_prompt upper=AGENT_PROMPT camel=agentPrompt pascal=AgentPrompt
-git ls-files -z | xargs -0 sed -i \
-  -e "s/wikiDb/${camel}Db/g" -e "s/WikiDb/${pascal}Db/g" \
-  -e "s/WIKI/${upper}/g" \
-  -e "s/wiki_/${snake}_/g" -e "s/_wiki/_${snake}/g" \
-  -e "s/wiki/${kebab}/g"
-git ls-files | grep -ci wiki   # expect 0 file names
-git grep -ci wiki               # expect no output
+make proto      # refresh from the pin — the only sanctioned way to change proto/
 ```
 
-Then make the tree green again:
-
-```bash
-cargo fmt
-cargo build          # rewrites the package name in Cargo.lock
-cargo test --all-features   # a -db needs YADGAR_TEST_DSN (see "Local development")
-pre-commit run --all-files || pre-commit run --all-files   # prettier re-aligns tables
-```
-
-### 3. Make it the module's own
-
-- Replace this section and the title of this README with the module's purpose.
-- Set the `description` in `Cargo.toml` and `chart/Chart.yaml`.
-- Add the module's proto. Add its package to `PROTO_PATHS` and run
-  `make proto`, then copy `build.rs` and the `pb` module in `src/lib.rs` from
-  `yadgarhq/task` (or `task-db`). Keep `PROTO_VERSION`: the shared CI installs
-  `protoc` only when it exists, and `yadgar-telemetry` needs `protoc` to build.
-- Add the service. The places are marked `THE MODULE'S SERVICES GO HERE`
-  (`src/boot.rs` in a logic module, `src/main.rs` in a `-db`). In a `-db`,
-  add the first migration in `src/schema.rs`.
-
-### 4. Commit, then protect the repository
-
-An empty repository has no base for a pull request. So the first commit goes
-straight to `main`, signed and through the hooks (never `--no-verify`), before
-the rulesets exist. Every later change goes through a pull request.
-
-After the first push:
-
-- **Settings.** Squash merge only, title `PR_TITLE`, message `PR_BODY`, and
-  delete the branch on merge, as `yadgarhq/task` has them.
-- **Rulesets.** Copy `main` and `release-tags` from `yadgarhq/task` (they are
-  the same in every module repository, ADR-0996). `main` requires the check
-  `ci / passed`, which is the name of the `ci` job in `.github/workflows/ci.yaml`.
-- **Topics.** `yadgar-class-service` sets the hook class and opts the
-  repository in to releases: the next merge to `main` cuts `v0.1.0` and
-  publishes the image and chart. Set it when the module is ready to release.
-  `yadgar-deployable` wires the module into the estate; set it with the chart
-  and argocd wiring.
-- **Wiring.** Pin the chart in the parent chart `yadgarhq/chart`, add the
-  module to `yadgarhq/argocd`, and classify the new chart knobs (ADR-0705).
-- **Confirmation.** A new module needs the ADR-0574 confirmation first.
-
-### Keeping this template current
-
-The template repositories carry no class topic, so they never release. A
-consequence is that the actions fan-out and the sweep do not move their
-`yadgarhq/actions` hook rev; a person moves it in a pull request. ADR-1617's
-revisit trigger is a module that fails CI on creation because the template
-drifted.
+CI re-runs that export and **fails on any difference**.
 
 ## Boot order is a decision, not wiring
 
-Probe → migrate → serve, and the process does not listen until all three succeed.
+Engine check → migrate → serve, and the process does not listen until all three
+succeed.
 
-A capability gap is a boot failure (D7), and the probe runs before the pool is
-declared ready (D69) so a failure is a crash-loop rather than a pod that accepts
-traffic and fails queries. Under D68 the second shape is worse than useless: a pod
-that starts and then errors is one the autoscaler adds replicas around.
+The engine check runs on a connection of its own, before the pool exists. It
+refuses anything but PostgreSQL 17 or later (ADR-1638): a MariaDB or MySQL server
+is refused with a sentence that names the engine. The check reads
+`server_version_num` and asserts `transactions`, `row-locking` and `json`,
+recording the version it saw. On the same connection, `yadgar-store` v0.9.0's
+`probe::pg::probe_into` probes `vector` and `fulltext-bm25`.
 
-This module requires `transactions` and `row-locking` — **not** vector or
-full-text. It is an addressed module (D10); requiring either would make it refuse
-to boot on an engine that serves it perfectly well.
+This release requires `transactions` and `row-locking` only. `vector` and
+`fulltext-bm25` are probed and recorded, and neither is required until W9 adds
+the chunk index.
 
 ## Installing
 
 Install wiki-db from the published OCI chart: `helm install wiki-db oci://ghcr.io/yadgarhq/charts/wiki-db --version <version>`. The release pins that chart to the image digest.
 
-A checkout of `chart/` renders `image.tag: latest`, a moving tag. Use a checkout for development only.
+With `database.create: true` the chart renders a CloudNativePG `Cluster` named
+`database.host` without its `-rw` suffix, on the estate's PostgreSQL 17 image
+(ADR-1821 D1). CloudNativePG creates the database `database.name`, its owner
+`database.user`, and the Secret `<cluster>-app` the pod mounts. The defaults
+name the Cluster `wiki-db-pg` (`database.host: wiki-db-pg-rw`,
+`database.passwordSecret: wiki-db-pg-app`), because a Cluster named `wiki-db`
+collides with the chart's ServiceAccount and never bootstraps; a render check
+refuses that name. The operator itself is `yadgarhq/platform`'s (P10a).
 
 ## Local development
 
 ```bash
-podman run -d --name td -e MARIADB_ROOT_PASSWORD=probe -e MARIADB_DATABASE=probe \
-  -p 3306:3306 mariadb:11.8
-export YADGAR_TEST_DSN='mysql://root:probe@127.0.0.1:3306/probe'
+podman run -d --name wikidb -p 5432:5432 -e POSTGRES_PASSWORD=ci postgres:17
+export YADGAR_TEST_PG_DSN='postgres://postgres:ci@127.0.0.1:5432/postgres'
 cargo test
 ```
 
-`protoc` must be on `PATH` — types are generated from the contract, never
-hand-written (D16). The `rust-build` base image carries it; on NixOS,
-`nix-shell -p protobuf`.
+W2 needs no extension, so upstream `postgres:17` serves. CI runs the estate's
+image (ADR-1821). Each test creates its own database, so the DSN's user must be
+allowed to create databases.
 
-The tests **panic** rather than skip without `YADGAR_TEST_DSN`. A contract suite
-that quietly passes with no engine behind it proves nothing, which is the state
-this repository's dependency was in before D69.
+The tests read `YADGAR_TEST_PG_DSN` and never `YADGAR_TEST_DSN`, which stays the
+MariaDB DSN for other repositories. They **panic** rather than skip without it.
+Every per-test database starts with `wiki_db_` (`.fleet-test-db.json`).
+
+`protoc` must be on `PATH` — types are generated from the contract, never
+hand-written (D16).
 
 ## Configuration
 
-| variable                                                        | required? — and what the chart renders                                                        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER`                   | required — from `database.host` / `.port` / `.name` / `.user`                                 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `DB_PASSWORD_FILE`                                              | required — `/var/run/secrets/wiki-db/password`                                                | a mounted Secret the operator issued (D58) — never an env var                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `DB_MAX_CONNECTIONS` / `REPLICAS` / `DB_ENGINE_MAX_CONNECTIONS` | required — from `database.maxConnections`, the replica count, `database.engineMaxConnections` | the product is checked at boot and refused if it would exhaust the engine (D4)                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `DB_MIGRATION_LOCK_TIMEOUT_SECONDS`                             | required — from `database.migrationLockTimeoutSeconds`                                        | seconds a replica waits for another replica's migration lock; range 1..590 (`chart/values.schema.json`). Absent, empty, not a whole number or below 1 refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                           |
-| `DB_ACQUIRE_TIMEOUT_SECONDS`                                    | required — from `database.acquireTimeoutSeconds`                                              | seconds the pool waits for a free connection; range 1..13, kept below the caller's 14s request timeout (ADR-1006). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                          |
-| `DB_IDLE_TIMEOUT_SECONDS`                                       | required — from `database.idleTimeoutSeconds`                                                 | seconds an idle connection is kept before the pool closes it; minimum 1 (`chart/values.schema.json`). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                                       |
-| `DB_MAX_LIFETIME_SECONDS`                                       | required — from `database.maxLifetimeSeconds`                                                 | seconds before the pool retires a connection however busy it is; minimum 1 (`chart/values.schema.json`). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                                    |
-| `DB_ENGINE_OPERATOR_RESERVE`                                    | required — from `database.engineOperatorReserve`                                              | connections kept back for an operator in the headroom check of D4; minimum 1, and `store` refuses zero at boot (ADR-0849). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                                                                                                                  |
-| `DB_SSL_CA_FILE`                                                | optional — rendered only when `database.sslCaSecret` names a Secret                           | the certificate authority `verify_identity` checks the engine's certificate against. Unset means sqlx's own trust store — the PUBLIC web roots, which sign no operator-issued, RDS or Aurora certificate — so `verify_identity` against a privately-signed engine is refused without this. Setting it WIDENS the trust set rather than replacing it: sqlx seeds the public roots first and appends this file, which is why a CA alone never made `verify_ca` safe. Inert under the three non-verifying modes |
-| `DB_SSL_MODE`                                                   | required — from `database.sslMode`                                                            | how TLS is negotiated to the engine, for BOTH D7's boot probe and the serving pool: `disabled`, `preferred`, `required`, `verify_identity`. An unrecognised value refuses the boot, and so does a `DB_REQUIRE_TLS` left over from before this key replaced it. `verify_ca` still PARSES — the refusal above lists it — but no connection can be built with it: it named a check sqlx does not perform, so `store` refuses it at boot and the process exits naming `verify_identity`                          |
-| `LISTEN`                                                        | required — `0.0.0.0:50051`, matching the chart's `containerPort`                              |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `LISTEN_MAX_CONCURRENT_STREAMS`                                 | required — `server.limits.maxConcurrentStreams` (256)                                         | HTTP/2 streams per connection; range 1..10000 (ADR-1006)                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `LISTEN_KEEPALIVE_INTERVAL_SECS`                                | required — `server.limits.keepaliveIntervalSeconds` (30)                                      | range 1..3600                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `LISTEN_KEEPALIVE_TIMEOUT_SECS`                                 | required — `server.limits.keepaliveTimeoutSeconds` (10)                                       | range 1..600, and below the interval; the chart refuses a pair that is not                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `LISTEN_MAX_HEADER_LIST_BYTES`                                  | required — `server.limits.maxHeaderListBytes` (16384)                                         | range 1024..1048576                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `LISTEN_MAX_CONNECTION_AGE_SECS`                                | required — `server.limits.maxConnectionAgeSeconds` (1800)                                     | range 1..86400; seconds a connection lives before GOAWAY. Read by yadgar-lifecycle from v0.4.0 on, ignored by older releases                                                                                                                                                                                                                                                                                                                                                                                 |
+| variable                                                        | required? — and what the chart renders                                                        |                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER`                   | required — from `database.host` / `.port` / `.name` / `.user`                                 |                                                                                                                                                                                                                                                                                                                                                                                        |
+| `DB_PASSWORD_FILE`                                              | required — `/var/run/secrets/wiki-db/password`                                                | a mounted Secret the operator issued (D58) — never an env var                                                                                                                                                                                                                                                                                                                          |
+| `DB_MAX_CONNECTIONS` / `REPLICAS` / `DB_ENGINE_MAX_CONNECTIONS` | required — from `database.maxConnections`, the replica count, `database.engineMaxConnections` | the product is checked at boot and refused if it would exhaust the engine (D4)                                                                                                                                                                                                                                                                                                         |
+| `DB_MIGRATION_LOCK_TIMEOUT_SECONDS`                             | required — from `database.migrationLockTimeoutSeconds`                                        | seconds a replica waits for another replica's migration lock; range 1..590 (`chart/values.schema.json`). Absent, empty, not a whole number or below 1 refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                     |
+| `DB_ACQUIRE_TIMEOUT_SECONDS`                                    | required — from `database.acquireTimeoutSeconds`                                              | seconds the pool waits for a free connection; range 1..13, kept below the caller's 14s request timeout (ADR-1006). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                    |
+| `DB_IDLE_TIMEOUT_SECONDS`                                       | required — from `database.idleTimeoutSeconds`                                                 | seconds an idle connection is kept before the pool closes it; minimum 1 (`chart/values.schema.json`). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                                 |
+| `DB_MAX_LIFETIME_SECONDS`                                       | required — from `database.maxLifetimeSeconds`                                                 | seconds before the pool retires a connection however busy it is; minimum 1 (`chart/values.schema.json`). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                                              |
+| `DB_ENGINE_OPERATOR_RESERVE`                                    | required — from `database.engineOperatorReserve`                                              | connections kept back for an operator in the headroom check of D4; minimum 1, and `store` refuses zero at boot (ADR-0849). Absent, empty or not a whole number refuses the boot, naming the variable and the chart key (ADR-0569, ADR-0837)                                                                                                                                            |
+| `DB_SSL_CA_FILE`                                                | optional — rendered only when `database.sslCaSecret` names a Secret                           | the certificate authority `verify-full` checks the engine's certificate against (CloudNativePG's `<cluster>-ca`, key `ca.crt`). Unset means sqlx's own trust store — the PUBLIC web roots — so `verify-full` against a privately-signed engine is refused without this. Setting it WIDENS the trust set rather than replacing it. Inert under the non-verifying modes                  |
+| `DB_SSL_MODE`                                                   | required — from `database.sslMode`                                                            | libpq's `sslmode`, for BOTH D7's boot engine check and the serving pool: `disable`, `allow`, `prefer`, `require`, `verify-full`. An unrecognised value (MariaDB's `required` among them) refuses the boot. `verify-ca` PARSES but no connection can be built with it: it names a check sqlx does not perform, so `store` refuses it at boot and the process exits naming `verify-full` |
+| `LISTEN`                                                        | required — `0.0.0.0:50051`, matching the chart's `containerPort`                              |                                                                                                                                                                                                                                                                                                                                                                                        |
+| `LISTEN_MAX_CONCURRENT_STREAMS`                                 | required — `server.limits.maxConcurrentStreams` (256)                                         | HTTP/2 streams per connection; range 1..10000 (ADR-1006)                                                                                                                                                                                                                                                                                                                               |
+| `LISTEN_KEEPALIVE_INTERVAL_SECS`                                | required — `server.limits.keepaliveIntervalSeconds` (30)                                      | range 1..3600                                                                                                                                                                                                                                                                                                                                                                          |
+| `LISTEN_KEEPALIVE_TIMEOUT_SECS`                                 | required — `server.limits.keepaliveTimeoutSeconds` (10)                                       | range 1..600, and below the interval; the chart refuses a pair that is not                                                                                                                                                                                                                                                                                                             |
+| `LISTEN_MAX_HEADER_LIST_BYTES`                                  | required — `server.limits.maxHeaderListBytes` (16384)                                         | range 1024..1048576                                                                                                                                                                                                                                                                                                                                                                    |
+| `LISTEN_MAX_CONNECTION_AGE_SECS`                                | required — `server.limits.maxConnectionAgeSeconds` (1800)                                     | range 1..86400; seconds a connection lives before GOAWAY. Read by yadgar-lifecycle from v0.4.0 on, ignored by older releases                                                                                                                                                                                                                                                           |
 
 ## The Service is headless, deliberately
 
@@ -177,3 +113,8 @@ A normal Service balances at L4, and a gRPC client holds one long-lived HTTP/2
 connection — so it would pin to a single pod and leave the rest idle.
 `clusterIP: None` publishes every pod address and the client balances across them
 (D23).
+
+## Releases
+
+`v0.1.0` is the template skeleton, before W2. Every later version is derived
+from the Changelog of each merge.

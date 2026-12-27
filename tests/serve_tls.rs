@@ -99,7 +99,7 @@ fn pki(san: &str) -> Pki {
     client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
     client_params
         .distinguished_name
-        .push(DnType::CommonName, "yadgar-wiki test caller");
+        .push(DnType::CommonName, "yadgar-task test caller");
     let client_cert = client_params.signed_by(&client_key, &ca).unwrap();
 
     Pki {
@@ -464,7 +464,7 @@ async fn in_cleartext(port: u16) -> Result<u16, String> {
 }
 
 /// THE POINT OF THE CAR: a client speaking TLS gets an answer, so the hop that
-/// carries every wiki body can be encrypted at all. HTTP 200 with a gRPC
+/// carries every tag can be encrypted at all. HTTP 200 with a gRPC
 /// `Unimplemented` in it is what a completed handshake plus a negotiated `h2`
 /// looks like.
 #[tokio::test]

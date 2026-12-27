@@ -3,34 +3,29 @@
 THIS CHART'S FIRST CONTENT ASSERTIONS. Until this file it was covered by `helm lint
 --strict` alone, which reads syntax and asserts nothing about what renders.
 
-WHAT MOVED AND WHY IT MOVED HERE. `yadgarhq/deploy`'s `infra/databases/wiki-db.yaml`
-is a hand-written MariaDB CR under an Argo Application, so an adopter who installs
-this chart gets the pod and no engine for it to talk to. ADR-0752 put the shared
-platform layer in `yadgarhq/platform` and kept this object OUT of it, in one
-sentence: "an object that exactly one module consumes does NOT go here. The three
-MariaDB CRs belong to `iam-db`, `project-db` and `wiki-db` behind `database.create`."
-This instance has exactly one consumer — the Deployment rendered beside it — and no
-invariant spanning its siblings, so it belongs here.
+WHY IT IS HERE. wiki-db runs on PostgreSQL 17 (ADR-1638) through a CloudNativePG
+`Cluster`. ADR-0752 keeps an object that exactly one module consumes out of
+`yadgarhq/platform`, which installs only the operator (P10a). This Cluster has exactly
+one consumer — the Deployment rendered beside it — so it belongs here, as tag-db's
+MariaDB does in tag-db.
 
-THE TOGGLE DEFAULTS FALSE, and that is not a preference. `k8s.mariadb.com/v1alpha1`
+THE TOGGLE DEFAULTS FALSE, and that is not a preference. `postgresql.cnpg.io/v1`
 is a CRD-backed group, so a chart that rendered this object by default would fail to
-install on every cluster that has not adopted mariadb-operator — the same reason
+install on every cluster that has not adopted cloudnative-pg — the same reason
 `autoscaling.enabled` defaults false for its ScaledObject. The default render is
 therefore asserted to be UNCHANGED by this whole change, against a literal count.
 
 THE FALSE-GREEN THIS FILE IS WRITTEN AGAINST. The question "does this chart create
 the engine the pod dials" has exactly one admissible haystack: the RENDERED OBJECTS.
 Not a comment, not a values key read twice, not a substring of the rendered YAML —
-a `yaml.dump(...)` substring search answers "the text `wiki-db-mariadb` appears
+a `yaml.dump(...)` substring search answers "the text `wiki-db-pg-rw` appears
 somewhere", which is true of the Deployment's own env var and of any comment, and
 stays true after the CR's name is changed to something else entirely. So every
-equality below reads ONE RENDERED OBJECT AGAINST ANOTHER: the MariaDB CR's own
+equality below reads ONE RENDERED OBJECT AGAINST ANOTHER: the Cluster's own
 fields against the values the Deployment's OWN container actually carries. Neither
 side is read from `values.yaml`, so no edit to `values.yaml` can make both sides
-agree while the install is broken — which is precisely the failure
-`deploy/infra/databases/wiki-db.yaml`'s "THE NAMES ARE A CONTRACT WITH THE CONSUMER"
-comment describes, where a wrong key mounts a Secret whose file the service cannot
-find and the symptom is a connection error rather than a missing file.
+agree while the install is broken: a wrong key mounts a Secret whose file the service
+cannot find, and the symptom is a connection error rather than a missing file.
 
 EVERY GATE HERE ASSERTS THE COUNT OF WHAT IT EXAMINED. A gate that compares an empty
 set of fields finds no disagreement among zero of them and reports a pass; the
@@ -62,8 +57,7 @@ from test_render_checks import (
 # Literals, every one: a number derived from the thing under test agrees with
 # whatever that thing happens to be and detects nothing.
 
-# What this chart renders at its OWN defaults, measured at `origin/main` before the
-# MariaDB CR existed and asserted UNCHANGED by it.
+# What this chart renders at its OWN defaults, asserted UNCHANGED by the toggle.
 EXPECTED_DEFAULT_OBJECTS = 4
 EXPECTED_DEFAULT_KINDS = {
     "Deployment": 1,
@@ -72,13 +66,24 @@ EXPECTED_DEFAULT_KINDS = {
     "ServiceAccount": 1,
 }
 
-# The same set plus the instance, once `database.create` is true. The app account
-# (yaadgaar #411) sits behind `database.createAppAccount` too, which defaults
-# false, so this count does not move; `test_app_account.py` covers it.
-EXPECTED_OBJECTS_WITH_THE_INSTANCE = EXPECTED_DEFAULT_OBJECTS + 1
+# The same set plus the Cluster and the instance NetworkPolicy (yaadgaar 1174),
+# once `database.create` is true. No CNPG `Database`: wiki-db creates no
+# extension until W9 (ADR-1821 D2).
+EXPECTED_OBJECTS_WITH_THE_INSTANCE = EXPECTED_DEFAULT_OBJECTS + 2
 
-MARIADB_API_VERSION = "k8s.mariadb.com/v1alpha1"
-MARIADB_KIND = "MariaDB"
+CNPG_API_VERSION = "postgresql.cnpg.io/v1"
+CNPG_KIND = "Cluster"
+
+# ADR-1821 D1: every CloudNativePG cluster in the estate runs yadgarhq's one
+# PostgreSQL 17 image (P10b, yaadgaar #1129), by digest. wiki-db W2 needs no
+# extension, so nothing is preloaded and no `Database` renders; the image is
+# the estate's anyway, so W9 adds the preload and the extension without an
+# image move. A LITERAL, because a value read from values.yaml agrees with
+# whatever values.yaml says.
+EXPECTED_ENGINE_IMAGE = (
+    "ghcr.io/yadgarhq/cnpg-postgresql:17.12-202612251511"
+    "@sha256:4d4962a4017d73da265455ef63442c77d6125aaa2a854f21cb0705e30440d2de"
+)
 
 # How many terms each comparison below puts side by side. Asserted rather than
 # trusted: a comparison that lines up zero terms finds no disagreement among them.
@@ -102,7 +107,7 @@ EXPECTED_ANNOTATION_TERMS = 2
 # The group-and-version string the render check names, recorded in `values.yaml`
 # beside the toggle so an operator upgrade that moved the version turns the check red
 # rather than silently weakening it.
-RECORDED_GROUP_PATH = ("database", "mariadbOperator", "apiVersion")
+RECORDED_GROUP_PATH = ("database", "cnpgOperator", "apiVersion")
 
 # The environment variables the container carries for its engine, and the one whose
 # VALUE is a file path rather than a name. Read off the rendered Deployment.
@@ -111,7 +116,7 @@ DB_NAME = "DB_NAME"
 DB_USER = "DB_USER"
 DB_PASSWORD_FILE = "DB_PASSWORD_FILE"
 
-API_VERSIONS_FOR_THE_INSTANCE = ("--api-versions", MARIADB_API_VERSION)
+API_VERSIONS_FOR_THE_INSTANCE = ("--api-versions", CNPG_API_VERSION)
 
 
 # ── READING THE RENDER ───────────────────────────────────────────────────────
@@ -140,12 +145,12 @@ def render_with_the_instance(chart: Path = CHART):
 
 
 def instances(rendered: list[dict]) -> list[dict]:
-    """Every MariaDB CR in a render. PURE."""
+    """Every CloudNativePG Cluster in a render. PURE."""
     return [
         document
         for document in rendered
-        if document.get("apiVersion") == MARIADB_API_VERSION
-        and document.get("kind") == MARIADB_KIND
+        if document.get("apiVersion") == CNPG_API_VERSION
+        and document.get("kind") == CNPG_KIND
     ]
 
 
@@ -174,8 +179,7 @@ def mounted_password_secret(deployment: dict) -> tuple[str, str]:
     `volumeMounts` entry, that entry names a volume, and that volume names a Secret;
     its BASENAME is the key inside that Secret. So the pair returned here is what the
     process will actually open, and comparing the CR against it is comparing the
-    engine's credential with the file the service opens — which is the failure
-    `deploy/infra/databases/wiki-db.yaml` records having met.
+    engine's credential with the file the service opens.
     """
     (container,) = deployment["spec"]["template"]["spec"]["containers"]
     path = Path(container_environment(deployment)[DB_PASSWORD_FILE])
@@ -240,8 +244,8 @@ def field(document: dict, *path: str):
 def contract_disagreements(rendered: list[dict]) -> tuple[list[str], int]:
     """How the instance and the pod disagree about the engine, and how many terms. PURE.
 
-    BOTH SIDES COME OUT OF THE SAME RENDER. The left of each pair is a field of the
-    MariaDB CR; the right is what the Deployment's own container carries. No term is
+    BOTH SIDES COME OUT OF THE SAME RENDER. The left of each pair is what the
+    Cluster makes CloudNativePG create; the right is what the Deployment's own container carries. No term is
     read from `values.yaml` — a gate that compared the CR against the values file and
     the pod against the same values file would agree with any values file, including
     one that names an engine nothing creates.
@@ -251,31 +255,32 @@ def contract_disagreements(rendered: list[dict]) -> tuple[list[str], int]:
     environment = container_environment(deployment)
     secret_name, secret_key = mounted_password_secret(deployment)
 
+    # CloudNativePG's own naming, read off its documentation: the read-write
+    # Service is `<cluster>-rw`, and the owner's credential lands in the Secret
+    # `<cluster>-app` under the key `password`.
+    name = field(instance, "metadata", "name")
     terms = [
         (
-            "the instance's name",
-            field(instance, "metadata", "name"),
+            "the read-write Service the Cluster creates",
+            f"{name}-rw",
             f"the host the pod dials ({DB_HOST})",
             environment[DB_HOST],
         ),
         (
-            "the database the instance bootstraps",
-            field(instance, "spec", "database"),
+            "the database the Cluster bootstraps",
+            field(instance, "spec", "bootstrap", "initdb", "database"),
             f"the database the pod opens ({DB_NAME})",
             environment[DB_NAME],
         ),
         (
-            "the user the instance bootstraps",
-            field(instance, "spec", "username"),
+            "the owner the Cluster bootstraps",
+            field(instance, "spec", "bootstrap", "initdb", "owner"),
             f"the user the pod connects as ({DB_USER})",
             environment[DB_USER],
         ),
         (
-            "the Secret the instance writes the password into",
-            (
-                field(instance, "spec", "passwordSecretKeyRef", "name"),
-                field(instance, "spec", "passwordSecretKeyRef", "key"),
-            ),
+            "the Secret and key CloudNativePG writes the owner's password into",
+            (f"{name}-app", "password"),
             f"the Secret and key the pod opens ({DB_PASSWORD_FILE})",
             (secret_name, secret_key),
         ),
@@ -301,10 +306,12 @@ def posture_disagreements(rendered: list[dict], values: dict) -> tuple[list[str]
     """
     instance_values = values["database"]["instance"]
     (instance,) = instances(rendered)
+    hba = field(instance, "spec", "postgresql", "pg_hba")
+    refuses_cleartext = isinstance(hba, list) and "hostnossl all all all reject" in hba
 
     terms = [
-        ("image", field(instance, "spec", "image"), instance_values["image"]),
-        ("replicas", field(instance, "spec", "replicas"), instance_values["replicas"]),
+        ("image", field(instance, "spec", "imageName"), instance_values["image"]),
+        ("replicas", field(instance, "spec", "instances"), instance_values["replicas"]),
         (
             "storage.size",
             field(instance, "spec", "storage", "size"),
@@ -312,25 +319,26 @@ def posture_disagreements(rendered: list[dict], values: dict) -> tuple[list[str]
         ),
         (
             # AN EMPTY CLASS MEANS AN ABSENT FIELD, and the term says so rather than
-            # comparing `""` against a `storageClassName` the template never wrote.
+            # comparing `""` against a `storageClass` the template never wrote.
             # The default is empty precisely so the field is omitted and the target
             # cluster's own default StorageClass binds; a term that expected `""` in
             # the render would be satisfied only by a template writing an empty
             # class name, which is a different object and binds nothing.
             # `test_an_empty_storage_class_omits_the_field_and_a_named_one_renders_it`
             # is the gate that holds BOTH directions of this against the render.
-            "storage.storageClassName",
-            field(instance, "spec", "storage", "storageClassName"),
+            "storage.storageClass",
+            field(instance, "spec", "storage", "storageClass"),
             instance_values["storage"]["className"] or ABSENT,
         ),
         (
-            "tls.enabled",
-            field(instance, "spec", "tls", "enabled"),
-            instance_values["tls"]["enabled"],
+            # THE ENGINE'S CEILING AND THE POOL'S ARITHMETIC ARE ONE KEY.
+            "max_connections",
+            field(instance, "spec", "postgresql", "parameters", "max_connections"),
+            str(values["database"]["engineMaxConnections"]),
         ),
         (
             "tls.required",
-            field(instance, "spec", "tls", "required"),
+            refuses_cleartext,
             instance_values["tls"]["required"],
         ),
     ]
@@ -347,7 +355,7 @@ def annotation_disagreements(rendered: list[dict]) -> tuple[list[str], int]:
     """How the rendered instance's annotations differ from the two required. PURE.
 
     READ OFF THE RENDERED OBJECT, never off the template text. A grep for
-    `resource-policy` in `templates/mariadb.yaml` is true of the comment above the
+    `resource-policy` in `templates/cluster.yaml` is true of the comment above the
     annotation and stays true after the value is changed to `delete`.
 
     ABSENCE IS A DISAGREEMENT rather than a KeyError, for the reason `Absent` exists:
@@ -371,7 +379,7 @@ def annotation_disagreements(rendered: list[dict]) -> tuple[list[str], int]:
 
 
 def test_the_default_render_is_unchanged_and_creates_no_database_instance():
-    """The toggle defaults FALSE, so an adopter with no mariadb-operator still installs.
+    """The toggle defaults FALSE, so an adopter with no cloudnative-pg still installs.
 
     ASSERTED AS AN EQUALITY AGAINST ZERO AND AGAINST A LITERAL OBJECT COUNT, not as a
     skip. A pass that would also report a pass on one instance is not a gate, and the
@@ -385,8 +393,8 @@ def test_the_default_render_is_unchanged_and_creates_no_database_instance():
     rendered = objects(defaults.stdout)
 
     assert instances(rendered) == [], (
-        "the chart rendered a MariaDB instance at its DEFAULTS, so it now requires "
-        "mariadb-operator's CRD on every cluster it installs on"
+        "the chart rendered a Cluster at its DEFAULTS, so it now requires "
+        "cloudnative-pg's CRD on every cluster it installs on"
     )
 
     kinds: dict[str, int] = {}
@@ -414,7 +422,7 @@ def test_turning_the_toggle_on_reddens_the_zero_and_the_count():
     rendered = objects(with_instance.stdout)
 
     assert len(instances(rendered)) == 1, (
-        f"`database.create=true` rendered {len(instances(rendered))} MariaDB "
+        f"`database.create=true` rendered {len(instances(rendered))} Cluster "
         f"instances, expected exactly 1 — so the zero asserted at the defaults is "
         f"not a property of the toggle"
     )
@@ -429,7 +437,7 @@ def test_the_instance_bootstraps_exactly_what_the_pod_beside_it_dials():
     """THE CONTRACT, asserted between two RENDERED OBJECTS and never over the text.
 
     The engine's name, its database, its user and the Secret its password lands in
-    are all read off the MariaDB CR; the host, database, user and password FILE are
+    are all read off the Cluster; the host, database, user and password FILE are
     read off the Deployment's own container. A substring search over the rendered
     YAML would answer "that name appears somewhere", which is true of the pod's own
     env var and of every comment, and stays true when the CR names another engine
@@ -450,8 +458,8 @@ def test_an_instance_that_names_another_engine_reddens_the_contract(tmp_path):
     """THE RED CASE for the gate above, and it mutates the TEMPLATE, not `values.yaml`.
 
     WHY THE VALUES FILE CANNOT BE THE RED CASE, stated because the first draft of
-    this case tried it and it went green. `templates/mariadb.yaml` names the instance
-    from `database.host`, which is the same key `templates/deployment.yaml` hands the
+    this case tried it and it went green. `templates/cluster.yaml` names the Cluster
+    from `database.host` without its `-rw`, which is the same key `templates/deployment.yaml` hands the
     pod as `DB_HOST` — that shared key IS the design, and it is what makes the two
     sides agree today. Editing the key therefore moves BOTH sides and the gate stays
     silent, which says nothing about the gate.
@@ -465,9 +473,9 @@ def test_an_instance_that_names_another_engine_reddens_the_contract(tmp_path):
     """
     copy = tmp_path / "chart"
     shutil.copytree(CHART, copy)
-    template = copy / "templates" / "mariadb.yaml"
+    template = copy / "templates" / "cluster.yaml"
 
-    named_from_the_host = "name: {{ .Values.database.host | quote }}"
+    named_from_the_host = "name: {{ $cluster | quote }}"
     text = template.read_text()
     assert text.count(named_from_the_host) == 1, (
         f"the instance is no longer named `{named_from_the_host}`, so this red case "
@@ -476,7 +484,7 @@ def test_an_instance_that_names_another_engine_reddens_the_contract(tmp_path):
     template.write_text(
         text.replace(
             named_from_the_host,
-            'name: {{ printf "%s-somewhere-else" .Values.database.host | quote }}',
+            'name: {{ printf "%s-somewhere-else" $cluster | quote }}',
             1,
         )
     )
@@ -491,7 +499,8 @@ def test_an_instance_that_names_another_engine_reddens_the_contract(tmp_path):
     )
     message = "\n".join(failures)
     dialled = container_environment(the_deployment(rendered))[DB_HOST]
-    assert f"{dialled}-somewhere-else" in message and dialled in message, (
+    cluster = dialled.removesuffix("-rw")
+    assert f"{cluster}-somewhere-else-rw" in message and dialled in message, (
         f"the failure must name BOTH the engine the chart creates and the host the "
         f"pod dials ({dialled}): {message}"
     )
@@ -502,7 +511,7 @@ def test_the_instance_carries_the_knobs_the_values_file_offers():
 
     A knob an adopter sets and the template drops is ADR-0569's defect exactly: a
     value somebody can see that is not the value that applies. `tls.required` is the
-    one with teeth — it sets `require_secure_transport = ON`, and an engine that
+    one with teeth — it renders a `hostnossl ... reject` rule, and an engine that
     silently dropped it would accept cleartext over TCP while its values file said
     otherwise.
     """
@@ -520,17 +529,17 @@ def test_dropping_a_knob_from_the_template_reddens_the_posture(tmp_path):
     """THE RED CASE for the gate above, and it mutates the TEMPLATE, not the values.
 
     Moving the values file would move both sides for a template that merely echoes
-    it, and the gate would stay green. Deleting the `required:` line from the
+    it, and the gate would stay green. Deleting the `hostnossl` rule from the
     template moves the rendered side alone, which is the defect being guarded: a
     knob offered in `values.yaml` that no longer reaches the object.
     """
     copy = tmp_path / "chart"
     shutil.copytree(CHART, copy)
-    template = copy / "templates" / "mariadb.yaml"
+    template = copy / "templates" / "cluster.yaml"
     text = template.read_text()
-    kept = [line for line in text.splitlines(keepends=True) if "required:" not in line]
+    kept = [line for line in text.splitlines(keepends=True) if "- hostnossl" not in line]
     assert len(kept) < len(text.splitlines()), (
-        "the template carries no `required:` line, so this red case removes nothing"
+        "the template carries no `hostnossl` rule, so this red case removes nothing"
     )
     template.write_text("".join(kept))
 
@@ -553,9 +562,9 @@ def test_the_instance_carries_the_annotations_that_keep_it_from_being_deleted():
     gitops-engine's `pruneObject` and protects an object a render has DROPPED — the
     path a revert of the merge that turned this toggle on would take.
     `helm.sh/resource-policy: keep` is what Argo's app-deletion cascade reads in
-    `shouldBeDeleted`, a predicate `Prune=false` is ABSENT from — so `argocd app
-    delete --cascade` walks straight past `Prune=false` and is stopped by `keep`
-    alone. Without both, some path deletes a production engine and its volume.
+    `shouldBeDeleted`, a predicate `Prune=false` is ABSENT from — so a cascading
+    app delete walks straight past `Prune=false` and is stopped by `keep` alone.
+    Without both, some path deletes a production engine and its volume.
     """
     rendered = objects(render_with_the_instance().stdout)
     failures, compared = annotation_disagreements(rendered)
@@ -581,7 +590,7 @@ def test_deleting_either_annotation_from_the_template_reddens_the_gate(tmp_path)
         copy = tmp_path / name.replace("/", "_") / "chart"
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(CHART, copy)
-        template = copy / "templates" / "mariadb.yaml"
+        template = copy / "templates" / "cluster.yaml"
         text = template.read_text()
 
         # COMMENT LINES ARE NOT CANDIDATES, and skipping them is the difference
@@ -621,7 +630,7 @@ def test_an_empty_storage_class_omits_the_field_and_a_named_one_renders_it():
 
     THE DEFAULT USED TO BE `standard`, kind's bundled local-path class, which exists
     on no other cluster: the PVC sat `Pending` for ever, the pod never scheduled, and
-    nothing refused. Empty renders no `storageClassName` AT ALL — not an empty
+    nothing refused. Empty renders no `storageClass` AT ALL — not an empty
     string, which is a different object that binds nothing — so the cluster's own
     default class applies.
 
@@ -637,9 +646,9 @@ def test_an_empty_storage_class_omits_the_field_and_a_named_one_renders_it():
 
     at_the_default = objects(render_with_the_instance().stdout)
     (instance,) = instances(at_the_default)
-    assert field(instance, "spec", "storage", "storageClassName") is ABSENT, (
-        f"an empty class rendered `storageClassName: "
-        f"{field(instance, 'spec', 'storage', 'storageClassName')!r}` — an empty "
+    assert field(instance, "spec", "storage", "storageClass") is ABSENT, (
+        f"an empty class rendered `storageClass: "
+        f"{field(instance, 'spec', 'storage', 'storageClass')!r}` — an empty "
         f"class name is not the same thing as no class, and binds no volume"
     )
 
@@ -652,7 +661,7 @@ def test_an_empty_storage_class_omits_the_field_and_a_named_one_renders_it():
     )
     assert named.returncode == 0, named.stderr
     (named_instance,) = instances(objects(named.stdout))
-    assert field(named_instance, "spec", "storage", "storageClassName") == "a-named-class", (
+    assert field(named_instance, "spec", "storage", "storageClass") == "a-named-class", (
         "a class an adopter named did not reach the instance, so the `with` omits "
         "every class rather than only the empty one"
     )
@@ -679,7 +688,7 @@ def test_the_render_check_names_the_group_the_values_file_records():
 
     declared = declared_checks(CHART)
     assert recorded in declared, (
-        f"values.yaml records {recorded} as mariadb-operator's group and the chart's "
+        f"values.yaml records {recorded} as cloudnative-pg's group and the chart's "
         f"checks ask for {sorted(declared)}; the two disagree, so the recorded string "
         f"is documentation rather than the thing under test"
     )
@@ -710,3 +719,39 @@ def test_the_suite_reads_the_chart_this_repository_ships():
     assert CHART == REPO / "chart", CHART
     assert (CHART / "Chart.yaml").exists(), CHART
     assert yaml.safe_load((CHART / "Chart.yaml").read_text())["name"] == CHART_NAME
+
+
+def test_the_engine_ceiling_follows_the_pool_arithmetics_own_key():
+    """`max_connections` is `database.engineMaxConnections`, not a copy of its default.
+
+    The posture gate compares the shipped value against the shipped value, which a
+    template writing the literal `"100"` also satisfies. A value other than the
+    default is the case that tells the two apart.
+    """
+    result = render(
+        CHART,
+        *DATABASE_TOGGLE_ON,
+        *API_VERSIONS_FOR_THE_INSTANCE,
+        "--set",
+        "database.engineMaxConnections=57",
+    )
+    assert result.returncode == 0, result.stderr
+    (instance,) = instances(objects(result.stdout))
+    assert field(instance, "spec", "postgresql", "parameters", "max_connections") == "57"
+
+
+# ── ADR-1821 D1: THE ESTATE IMAGE, AND NO EXTENSION YET (wiki W2) ─────────────
+
+
+def test_the_default_engine_is_the_estate_image_with_nothing_preloaded():
+    """The default Cluster runs the estate's one image and preloads nothing.
+
+    The posture gate above only proves the render follows `values.yaml`; this one
+    proves `values.yaml` ships the P10b image by digest. W2 needs no extension
+    (plan, W2), so no `shared_preload_libraries` and no CNPG `Database` render.
+    """
+    rendered = objects(render_with_the_instance().stdout)
+    (instance,) = instances(rendered)
+    assert field(instance, "spec", "imageName") == EXPECTED_ENGINE_IMAGE
+    assert "shared_preload_libraries" not in (instance["spec"].get("postgresql") or {})
+    assert [d for d in rendered if d.get("kind") == "Database"] == []

@@ -1,32 +1,148 @@
-//! The shared fixture: the engine the suite runs against, and the harness that
-//! runs the real binary.
+//! The shared fixture.
 //!
-//! **THE WIKI KEEPS ONLY THE HARNESS.** yadgarhq/task-db's copy of this file
-//! also holds `World`, a service and its pool per test, with seeded users and
-//! projects. Copy that half when the module's first RPC lands.
-
+//! Each test gets its own database, named by the caller, so the suite
+//! parallelises without two tests racing on one schema. EVERY name passes
+//! [`assert_test_db_name`] before anything is created: the fleet runs this suite
+//! against a shared engine and drops databases by the prefix
+//! `.fleet-test-db.json` declares, so a name outside it would be left behind or,
+//! worse, collide with another repository's.
 #![allow(dead_code)]
 
-use sqlx::Connection;
+use sqlx::{Connection, PgPool};
+use yadgar_wiki_db::{schema, service::WikiDb};
+
+/// The prefix `.fleet-test-db.json` declares, read from the file rather than
+/// restated, so the guard and the declaration cannot drift apart.
+pub fn test_db_prefix() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.fleet-test-db.json");
+    let text = std::fs::read_to_string(path).expect(".fleet-test-db.json is readable");
+    let marker = "\"test_db_prefix\"";
+    let after = &text[text.find(marker).expect("test_db_prefix is declared") + marker.len()..];
+    let value = after
+        .split('"')
+        .nth(1)
+        .expect("test_db_prefix has a string value");
+    value.to_string()
+}
+
+/// Refuse a per-test database name outside the declared prefix.
+///
+/// PURE apart from reading the file, and called before any connection, so a
+/// test can prove the refusal without an engine.
+pub fn assert_test_db_name(name: &str) {
+    let prefix = test_db_prefix();
+    assert!(
+        name.starts_with(&prefix),
+        "per-test database {name:?} must start with {prefix:?} (.fleet-test-db.json)"
+    );
+}
+
+/// The pool size every fixture is built with. Stated, never inherited from
+/// sqlx's default, and above `store`'s `MIN_CONNECTIONS` of two so migration
+/// keeps the two connections it holds at once.
+const FIXTURE_POOL_SIZE: u32 = 4;
 
 pub fn dsn() -> String {
-    std::env::var("YADGAR_TEST_DSN")
-        .expect("YADGAR_TEST_DSN is unset; these tests assert what a real MariaDB does")
+    // YADGAR_TEST_PG_DSN, NEVER YADGAR_TEST_DSN (plan, Test DB). The second
+    // stays the MariaDB DSN for every other repository in the same CI job.
+    std::env::var("YADGAR_TEST_PG_DSN")
+        .expect("YADGAR_TEST_PG_DSN is unset; these tests assert what a real PostgreSQL 17 does")
+}
+
+/// The DSN with any trailing `/database` removed.
+///
+/// Split on the first `/` AFTER the scheme, never the last one anywhere: a
+/// rsplit finds the second slash of `postgres://` when the DSN names no database,
+/// and silently builds `postgres://<db>` — a URL with the database in the host
+/// position, which fails to connect for a reason nothing in the error mentions.
+/// [`base`], for a test that opens a pool of its own beside the fixture's.
+pub fn base_dsn() -> String {
+    base()
+}
+
+fn base() -> String {
+    let dsn = dsn();
+    let after_scheme = dsn.find("://").map(|i| i + 3).unwrap_or(0);
+    match dsn[after_scheme..].find('/') {
+        Some(i) => dsn[..after_scheme + i].to_string(),
+        None => dsn,
+    }
+}
+
+/// A service and the pool behind it, dropped and recreated per test.
+///
+/// The POOL is exposed deliberately: the schema assertions reach the tables
+/// directly, since no W2 RPC writes a row.
+pub struct World {
+    pub db: WikiDb,
+    pub pool: PgPool,
+    /// The version `apply` reported, which is what "migrations 1-3 apply"
+    /// means: the ledger's answer, not a count of tables.
+    pub applied: u64,
+}
+
+impl World {
+    /// A fresh database named `name`, migrated to head through the same
+    /// `migrate::pg::apply` call `main` makes.
+    pub async fn fresh(name: &str) -> Self {
+        Self::with_pool_size(name, FIXTURE_POOL_SIZE).await
+    }
+
+    /// The same service against a pool of exactly `max_connections`, for the
+    /// tests whose subject is contention: they name their own number, so a
+    /// change to the fixture default cannot quietly stop them racing.
+    pub async fn with_pool_size(name: &str, max_connections: u32) -> Self {
+        assert_test_db_name(name);
+        let mut root = sqlx::PgConnection::connect(&dsn()).await.expect("connect");
+        for stmt in [
+            // WITH (FORCE): a pool a previous run left open must not keep the
+            // database alive. Each statement runs alone: PostgreSQL refuses
+            // CREATE DATABASE inside a transaction block.
+            format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
+            format!("CREATE DATABASE {name}"),
+        ] {
+            // AUDIT: `name` is a literal in the calling test file, checked above.
+            sqlx::raw_sql(sqlx::AssertSqlSafe(stmt))
+                .execute(&mut root)
+                .await
+                .expect("ddl");
+        }
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(max_connections)
+            .connect(&format!("{}/{name}", base()))
+            .await
+            .expect("pool");
+        let applied =
+            yadgar_store::migrate::pg::apply(&pool, &schema::migrations().expect("set"), &lock())
+                .await
+                .expect("migrate");
+        Self {
+            db: WikiDb::new(pool.clone()),
+            pool,
+            applied,
+        }
+    }
+}
+
+/// The migration lock as `main` builds it, with the chart's shipped wait.
+/// Stated in the TEST because `yadgar-store` has no default for it (ADR-0569).
+pub fn lock() -> yadgar_store::migrate::LockOptions {
+    yadgar_store::migrate::LockOptions::new(60).expect("60 seconds is a wait")
 }
 
 // ══════════════════════════════════════════════════════════════════════════
 // RUNNING THE REAL BINARY (ledger 748, `tests/exit_chain.rs`). Shaped to match
 // `yadgarhq/project-db#54`'s own copy of this harness rather than
-// `yadgarhq/wiki`'s — project-db is the sibling `-db` twin whose
+// `yadgarhq/task`'s — project-db is the sibling `-db` twin whose
 // `rotate::watch_set` is the SAME shape this repository's is (listener TLS,
 // the database credential, `database.sslCaSecret`'s authority, and the
 // mounted schedule document), and its harness is the one already measured
-// green against both exit_chain cases in CI. `wiki` dials no engine before it
+// green against both exit_chain cases in CI. `task` dials no engine before it
 // listens, which is NOT true here — see `BOOT_DEADLINE`.
 //
 // THE MOUNT NAMESPACE IS STILL NEEDED: this binary's own `rotate::
 // Configuration::mounted()` is `yadgar_lifecycle::rotate::Configuration::
-// mounted`, the same function `wiki` and `project-db` both call, and it reads
+// mounted`, the same function `task` and `project-db` both call, and it reads
 // `/etc/yadgar/config/shared/shared.yaml` unconditionally with no environment
 // override. A test cannot write under the host's `/etc`, so every run goes
 // through `unshare -rm`, which gives the binary a private mount table in
@@ -66,7 +182,7 @@ pub const SPLAY_MAX: Duration = Duration::from_secs(0);
 pub const MARGIN: Duration = Duration::from_secs(10);
 
 /// How long a boot may take to reach its "listening" line. Longer than
-/// `wiki`'s own: this binary probes AND migrates a real engine before it
+/// `task`'s own: this binary probes AND migrates a real engine before it
 /// opens a socket, neither of which a passthrough service does.
 pub const BOOT_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -87,32 +203,32 @@ mkdir -p /etc/yadgar/config/shared
 mount --bind "$1/shared" /etc/yadgar/config/shared
 exec "$2""#;
 
-/// `user, password, host, port` out of `mysql://user:password@host:port[/db]`
+/// `user, password, host, port` out of `postgres://user:password@host:port[/db]`
 /// — [`dsn`]'s own format, stated here rather than imported because nothing
 /// in this crate parses a DSN. PURE.
 ///
 /// NEVER `{dsn}` IN A PANIC MESSAGE: it carries the credential
-/// `YADGAR_TEST_DSN` names, and a panic message is exactly the kind of text
+/// `YADGAR_TEST_PG_DSN` names, and a panic message is exactly the kind of text
 /// that ends up in a captured test log. Every message below names the SHAPE
 /// that is missing and never the value that failed to produce it.
 fn parse_dsn(dsn: &str) -> (String, String, String, u16) {
     let rest = dsn
-        .strip_prefix("mysql://")
-        .expect("YADGAR_TEST_DSN must start with mysql://");
+        .strip_prefix("postgres://")
+        .expect("YADGAR_TEST_PG_DSN must start with postgres://");
     let (creds, host_port) = rest
         .split_once('@')
-        .expect("YADGAR_TEST_DSN must carry user:password@host:port");
+        .expect("YADGAR_TEST_PG_DSN must carry user:password@host:port");
     let (user, password) = creds.split_once(':').unwrap_or((creds, ""));
     let host_port = host_port.split('/').next().unwrap_or(host_port);
     let (host, port) = host_port
         .split_once(':')
-        .expect("YADGAR_TEST_DSN must carry host:port");
+        .expect("YADGAR_TEST_PG_DSN must carry host:port");
     (
         user.to_string(),
         password.to_string(),
         host.to_string(),
         port.parse()
-            .expect("YADGAR_TEST_DSN's port must be a number"),
+            .expect("YADGAR_TEST_PG_DSN's port must be a number"),
     )
 }
 
@@ -120,11 +236,12 @@ fn parse_dsn(dsn: &str) -> (String, String, String, u16) {
 /// into — `World::build`'s own DDL, without opening a pool here: the binary
 /// owns that pool, not this test.
 pub async fn fresh_boot_database(name: &str) {
-    let mut root = sqlx::MySqlConnection::connect(&dsn())
+    assert_test_db_name(name);
+    let mut root = sqlx::PgConnection::connect(&dsn())
         .await
         .expect("connect to create the boot fixture's database");
     for stmt in [
-        format!("DROP DATABASE IF EXISTS {name}"),
+        format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
         format!("CREATE DATABASE {name}"),
     ] {
         // AUDIT: `name` is a literal at every call site in this test target.
@@ -140,7 +257,7 @@ pub async fn fresh_boot_database(name: &str) {
 ///
 /// Port 0 on both listeners, because the cases in a target run in parallel.
 /// `DB_HOST`/`DB_PORT`/`DB_USER` and the password come straight out of
-/// [`YADGAR_TEST_DSN`][dsn] — the same engine every other integration test in
+/// [`YADGAR_TEST_PG_DSN`][dsn] — the same engine every other integration test in
 /// this crate already migrates against — so this harness introduces no
 /// second source for "which database is real". `password_file` is written by
 /// the caller and handed back here only as a path: `CredentialSource::
@@ -162,7 +279,7 @@ pub fn boot_cleartext_env(db_name: &str, password_file: &Path) -> Vec<(String, S
         // database, never the sizes a chart renders for a real deployment.
         ("DB_MAX_CONNECTIONS".to_string(), "4".to_string()),
         ("REPLICAS".to_string(), "1".to_string()),
-        ("DB_ENGINE_MAX_CONNECTIONS".to_string(), "200".to_string()),
+        ("DB_ENGINE_MAX_CONNECTIONS".to_string(), "100".to_string()),
         // CARD C-DB2 (ADR-0837, ADR-0849): no compiled-in default in
         // `yadgar-store` any more, so this harness has to state them like
         // every other knob here. Small and short, same reasoning as
@@ -172,10 +289,9 @@ pub fn boot_cleartext_env(db_name: &str, password_file: &Path) -> Vec<(String, S
         ("DB_ACQUIRE_TIMEOUT_SECONDS".to_string(), "5".to_string()),
         ("DB_IDLE_TIMEOUT_SECONDS".to_string(), "60".to_string()),
         ("DB_MAX_LIFETIME_SECONDS".to_string(), "60".to_string()),
-        // The fixture engine speaks no TLS; `disabled` is `parse_ssl_mode`'s
-        // own word for that, distinct from the listener's `LISTEN_TLS_ENABLED`
-        // below.
-        ("DB_SSL_MODE".to_string(), "disabled".to_string()),
+        // The fixture engine speaks no TLS; `disable` is libpq's own word for
+        // that, distinct from the listener's `LISTEN_TLS_ENABLED` below.
+        ("DB_SSL_MODE".to_string(), "disable".to_string()),
         (
             "DB_MIGRATION_LOCK_TIMEOUT_SECONDS".to_string(),
             "60".to_string(),

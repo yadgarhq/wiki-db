@@ -24,14 +24,12 @@
 //! `wiki-db`. `tests/shutdown.rs` still proves the drain against this service's
 //! own listener.
 //!
-//! **The connection options are the point.** D7's capability probe runs on a
-//! connection of its own, before the pool exists. This binary used to build that
-//! connection by `format!`-ing `mysql://user:pass@host:port/db`, with no
-//! `ssl-mode` in it — so it inherited sqlx's default, `Preferred`, which sqlx
-//! documents as falling back to an unencrypted connection when an encrypted one
-//! cannot be established, while the pool beside it was on `Required`. Two code
-//! paths that must agree about TLS was the bug; one path is the fix, and
-//! [`probe_connect_options`] is the seam that keeps it one.
+//! **The connection options are the point.** D7's engine check runs on a
+//! connection of its own, before the pool exists. tag-db, which this module was
+//! copied from, once built that connection from a hand-written DSN with no TLS
+//! mode in it, so the check and the pool disagreed about TLS. Here both take
+//! `yadgar_store::pool::pg::connect_options`, through [`probe_connect_options`],
+//! so they cannot disagree. [`engine`] is the check itself.
 //!
 //! **The listener is the same argument, one hop further out.** `DB_SSL_MODE`
 //! decides how this module reaches its engine; [`ServerTls`] decides what `wiki`
@@ -45,13 +43,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use sqlx::mysql::MySqlConnectOptions;
+use sqlx::postgres::PgConnectOptions;
+use yadgar_store::capability::CapabilityError;
 use yadgar_store::credentials::Secret;
-// NO `DEFAULT_SSL_MODE`. It was the fallback `pool_config` handed
-// `parse_ssl_mode` when DB_SSL_MODE was unset, and under ADR-0569 there is no
-// such position to hand anything to. The constant still exists in
-// `yadgar-store` and this module is simply no longer one of its readers.
-use yadgar_store::pool::{parse_ssl_mode, PoolConfig, PoolError};
+use yadgar_store::pool::pg::{parse_ssl_mode, PgPoolConfig, PgPoolError};
+use yadgar_store::pool::PoolError;
+
+// THE ENGINE CHECK (D7, ADR-1638): PostgreSQL 17 or later, and nothing else.
+pub mod engine;
 
 // THE LISTENER'S TRANSPORT, in a file of its own. `boot.rs` crossed the shared
 // 500-line ceiling, and this is the seam `tests/serve_tls.rs` already names: what
@@ -67,16 +66,10 @@ pub use serve_tls::{
     ServerLimits, ServerLimitsError, ServerTls, LIMITS_CHART_KEY, LISTEN, LISTEN_CHART_KEY,
 };
 
-/// The key this module used to read, and no longer does.
-///
-/// Named as a constant because it appears in the refusal below and nowhere else
-/// — the only remaining reason this string exists is to be refused.
-const OBSOLETE_TLS_KEY: &str = "DB_REQUIRE_TLS";
-
 /// The key that replaced it.
 const SSL_MODE_KEY: &str = "DB_SSL_MODE";
 
-/// The key naming the authority the verifying modes check the engine against.
+/// The key naming the authority `verify-full` checks the engine against.
 ///
 /// **`DB_SSL_*` rather than `DB_TLS_*`, and the difference is deliberate.** The
 /// prefix rule this module already follows for [`LISTEN`] gives `DB` either way
@@ -84,12 +77,12 @@ const SSL_MODE_KEY: &str = "DB_SSL_MODE";
 /// word, and the gate decides it. Every `<UPSTREAM>_TLS_*` family in the estate,
 /// including the `WIKI_DB_TLS_*` that `wiki` uses to reach THIS module, is gated
 /// by a boolean `_TLS_ENABLED`. This dial has no such flag: it is gated by
-/// five-valued [`SSL_MODE_KEY`], and this file is meaningful under two of those
-/// values and inert under three. A `DB_TLS_CA_FILE` read beside a `DB_SSL_MODE`
+/// six-valued [`SSL_MODE_KEY`] (libpq's `sslmode`), and this file is meaningful
+/// under `verify-full` alone. A `DB_TLS_CA_FILE` read beside a `DB_SSL_MODE`
 /// in this same function would be two words for one concept inside one pair of
 /// keys — the defect the naming rule exists to prevent rather than an instance
-/// of it. `SSL` also names what it fills: sqlx's `ssl_ca`, on
-/// [`yadgar_store::pool::PoolConfig::ssl_ca`].
+/// of it. `SSL` also names what it fills: libpq's `sslrootcert`, on
+/// [`yadgar_store::pool::pg::PgPoolConfig::ssl_root_cert`].
 const SSL_CA_KEY: &str = "DB_SSL_CA_FILE";
 
 /// A knob read from ONE source, refusing rather than inventing (ADR-0569).
@@ -209,21 +202,11 @@ where
 /// Takes the environment as a lookup rather than reading it directly, so a test
 /// can state a whole environment without mutating the process — `std::env` is
 /// global and `cargo test` runs threads in parallel.
-pub fn pool_config(env: impl Fn(&str) -> Option<String>) -> Result<PoolConfig, BootError> {
-    // FIRST, before anything else can fail. An operator who set DB_REQUIRE_TLS
-    // to tighten transport security and got a numeric parse error about some
-    // other key would fix the other key and never learn that this one is inert.
-    if env(OBSOLETE_TLS_KEY).is_some() {
-        return Err(BootError::ObsoleteRequireTls);
-    }
-
+pub fn pool_config(env: impl Fn(&str) -> Option<String>) -> Result<PgPoolConfig, BootError> {
     // EVERY ONE OF THE TWELVE IS REQUIRED, and every one is rendered by this
     // repository's chart — which is the half that makes the requirement safe
-    // rather than a pod that will not boot. `env_required_named`/`env_parsed`
-    // at each site rather than a signature change: this function's error type
-    // is `BootError` and its callers read it, so the refusal joins the enum
-    // as one more sentence instead of becoming a second error type beside it.
-    Ok(PoolConfig {
+    // rather than a pod that will not boot.
+    Ok(PgPoolConfig {
         host: env_required_named(&env, "DB_HOST", HOST_CHART_KEY)?,
         port: env_parsed(&env, "DB_PORT", PORT_CHART_KEY)?,
         database: env_required_named(&env, "DB_NAME", NAME_CHART_KEY)?,
@@ -235,15 +218,13 @@ pub fn pool_config(env: impl Fn(&str) -> Option<String>) -> Result<PoolConfig, B
             "DB_ENGINE_MAX_CONNECTIONS",
             ENGINE_MAX_CONNECTIONS_CHART_KEY,
         )?,
-        // THE OTHER HALF OF D4's ARITHMETIC (ADR-0849). It used to be `5`,
-        // compiled into `store`, and the right number depends on the engine
-        // an adopter runs and on what else connects to it — a deployment
-        // fact, same as `engine_max_connections` beside it.
+        // THE OTHER HALF OF D4's ARITHMETIC (ADR-0849). PostgreSQL keeps its
+        // own `superuser_reserved_connections` above this, and that reserve
+        // serves a superuser alone, so this one stays required.
         operator_reserve: env_parsed(&env, OPERATOR_RESERVE_KEY, OPERATOR_RESERVE_CHART_KEY)?,
-        // THE THREE POOL DURATIONS `store` used to inherit from sqlx's own
-        // defaults (30s/600s/1800s) rather than state. Read as whole seconds,
-        // like every other duration this module renders, and converted once
-        // here rather than asking `store` to parse a unit it does not own.
+        // Whole seconds, like every other duration this module renders,
+        // converted once here rather than asking `store` to parse a unit it
+        // does not own.
         acquire_timeout: Duration::from_secs(env_parsed(
             &env,
             ACQUIRE_TIMEOUT_KEY,
@@ -259,52 +240,43 @@ pub fn pool_config(env: impl Fn(&str) -> Option<String>) -> Result<PoolConfig, B
             MAX_LIFETIME_KEY,
             MAX_LIFETIME_CHART_KEY,
         )?),
+        // libpq's `sslmode`: `disable`, `allow`, `prefer`, `require`,
+        // `verify-ca` or `verify-full`. `verify-ca` parses and is refused when
+        // the connection options are built (see `probe_connect_options`).
         ssl_mode: parse_ssl_mode(&env_required_named(&env, SSL_MODE_KEY, SSL_MODE_CHART_KEY)?)?,
-        // STILL AN OPTIONAL READ, and deliberately NOT converted to
-        // `env_required` with the rest (ADR-0569). The chart renders
-        // DB_SSL_CA_FILE only under `database.sslCaSecret`, so requiring it would
-        // refuse the boot of every deployment that never asked for certificate
-        // verification — the rule's own failure mode, pointed the other way. An
-        // absent authority is a correct system, which is exactly the shape
-        // ADR-0569's revisit trigger names.
+        // STILL AN OPTIONAL READ (ADR-0569). The chart renders DB_SSL_CA_FILE
+        // only under `database.sslCaSecret`, so requiring it would refuse the
+        // boot of every deployment that never asked for certificate
+        // verification.
         //
-        // TRIMMED AND EMPTY-FILTERED, unlike every value above, because this one
-        // is an `Option` and Helm renders an unset value as `""`. Without the
-        // filter that empty string becomes `Some(PathBuf::new())` — a path sqlx
-        // opens and cannot, so a deployment that never asked for certificate
-        // verification fails to boot. Absent and empty must mean the same thing:
-        // no authority named, which is what `None` is. Same shape as
-        // the listener's own optional paths in `yadgar_lifecycle::serve_tls`.
-        ssl_ca: env(SSL_CA_KEY)
+        // TRIMMED AND EMPTY-FILTERED, because Helm renders an unset value as
+        // `""`. Without the filter that empty string becomes
+        // `Some(PathBuf::new())`, a path sqlx opens and cannot.
+        ssl_root_cert: env(SSL_CA_KEY)
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .map(PathBuf::from),
     })
 }
 
-/// The options D7's capability probe connects with.
+/// The options D7's engine check connects with.
 ///
-/// It is `store`'s own [`yadgar_store::pool::connect_options`] and deliberately
-/// nothing else — the same call the pool makes, given the same config. This
-/// function adds no behaviour; it exists so that the probe's description of a
-/// connection and the pool's cannot drift apart again, and so that a test can
-/// say which one the probe got.
+/// It is `store`'s own [`yadgar_store::pool::pg::connect_options`] and
+/// deliberately nothing else — the same call the pool makes, given the same
+/// config — so the check's description of a connection and the pool's cannot
+/// drift apart, and a test can say which one the check got.
 ///
-/// **IT RETURNS A `Result` BECAUSE `store` REFUSES A MODE HERE, and forwarding
-/// that refusal unchanged is the whole of what this adds.** `verify_ca` names a
-/// check sqlx does not perform — the trust store is seeded with the public web
-/// roots before the configured authority is appended, and every mode but
-/// `verify_identity` skips the hostname check — so it accepts any
-/// publicly-trusted certificate for any name. `store` places the refusal where
-/// the probe and the pool meet, which is why the probe cannot route around it by
-/// building its own options. No variant is added for it: [`BootError::Pool`] is
-/// `#[error(transparent)]` over `PoolError` and already carries the sentence an
-/// operator reads.
+/// **IT RETURNS A `Result` BECAUSE `store` REFUSES HERE**, and forwarding that
+/// refusal unchanged is the whole of what this adds. `verify-ca` names a check
+/// sqlx does not perform: every mode but `verify-full` skips the hostname
+/// check against a trust store seeded with the public web roots. An ambient
+/// libpq variable (`PGHOSTADDR` and five others) is refused too, since sqlx
+/// would fold it into the connection with no way to override it.
 pub fn probe_connect_options(
-    config: &PoolConfig,
+    config: &PgPoolConfig,
     secret: &Secret,
-) -> Result<MySqlConnectOptions, BootError> {
-    Ok(yadgar_store::pool::connect_options(config, secret)?)
+) -> Result<PgConnectOptions, BootError> {
+    Ok(yadgar_store::pool::pg::connect_options(config, secret)?)
 }
 
 /// The future `serve_with_shutdown` drains on, adapted to this module's error.
@@ -345,21 +317,6 @@ pub fn shutdown() -> Result<impl std::future::Future<Output = ()>, BootError> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum BootError {
-    #[error(
-        "DB_REQUIRE_TLS is set and this binary no longer reads it. Set DB_SSL_MODE \
-         instead — one of: disabled, preferred, required, verify_ca, verify_identity. \
-         Refusing at boot rather than ignoring the key, because \
-         an operator who set it is asking for a transport guarantee, and silently \
-         substituting a default is the one outcome worse than stopping. \
-         DB_REQUIRE_TLS was a boolean and could not ask for certificate \
-         verification at all; verify_ca and verify_identity are why it is gone. \
-         Both check the engine's certificate against the authority named by \
-         DB_SSL_CA_FILE; with none named they check the PUBLIC WEB ROOTS instead, \
-         which sign no operator-issued engine certificate. Set both keys together \
-         or neither."
-    )]
-    ObsoleteRequireTls,
-
     // THE LISTENER'S REFUSALS ARE NOT HERE ANY MORE (card B-U5). They are
     // `yadgar_lifecycle::serve_tls::ServeTlsError`'s, each naming the
     // variable AND the chart key; `boot::refusal` is the sentence `main`
@@ -421,6 +378,50 @@ pub enum BootError {
 
     #[error(transparent)]
     Pool(#[from] PoolError),
+
+    /// A refusal of `store`'s PostgreSQL pool: an unknown or unverifiable
+    /// `sslmode`, an ambient libpq variable, the headroom arithmetic, or the
+    /// role's own connection limit. Each is already a sentence.
+    #[error(transparent)]
+    PgPool(#[from] PgPoolError),
+
+    /// The server did not answer as PostgreSQL (ADR-1638). A MariaDB or MySQL
+    /// server speaks first, with a greeting no PostgreSQL client can read, so
+    /// sqlx reports a PROTOCOL error rather than an engine one.
+    #[error(
+        "wiki-db runs on PostgreSQL 17 or later and on no other engine (ADR-1638). The \
+         server at {dsn} did not answer as PostgreSQL: {source}. A MariaDB or MySQL server \
+         answers this way. Point database.host and database.port at a PostgreSQL server."
+    )]
+    NotPostgres {
+        dsn: String,
+        #[source]
+        source: sqlx::Error,
+    },
+
+    /// The server is PostgreSQL, older than 17 (ADR-1638).
+    #[error(
+        "wiki-db runs on PostgreSQL 17 or later (ADR-1638), and the server at {dsn} is \
+         PostgreSQL {observed} (server_version_num {number}). Upgrade the engine; this \
+         module does not run on an older one."
+    )]
+    PostgresTooOld {
+        dsn: String,
+        observed: String,
+        number: i64,
+    },
+
+    /// Any other failure to reach or read the engine during the check.
+    #[error("the engine check could not reach PostgreSQL at {dsn}: {source}")]
+    Engine {
+        dsn: String,
+        #[source]
+        source: sqlx::Error,
+    },
+
+    /// The engine lacks a capability this module requires (D7).
+    #[error(transparent)]
+    Capability(#[from] CapabilityError),
 
     /// A required knob is set, non-empty, and not a whole number
     /// (ADR-0569). [`BootError::MissingKnob`] already covers absent and

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.100.1"
 license = "Apache-2.0"
-description = "The wiki module's -db twin: the only writer of its store, serving its store over gRPC."
+description = "The wiki module's -db twin: the only writer of wiki pages, serving WikiDbService over gRPC on PostgreSQL."
 
 [dependencies]
 # Pinned by RELEASE TAG, not by branch. store now publishes versions, and a
@@ -26,7 +26,17 @@ description = "The wiki module's -db twin: the only writer of its store, serving
 # this crate's headroom check used to hard-code. `boot::pool_config` below
 # now reads all four from the environment with no fallback, the same shape
 # every other knob here already takes.
-yadgar-store = { git = "https://github.com/yadgarhq/store.git", tag = "v0.8.12" }
+# `v0.8.13` CARRIES THE POSTGRESQL PATH (memory M16, ADR-1638): `pool::pg`,
+# `migrate::pg`, `idem::pg` and the PostgreSQL arm of `sqlstate`, behind the
+# `postgres` feature. wiki-db runs on PostgreSQL only (ADR-1638), so the
+# feature is on.
+#
+# `v0.9.0` PROBES `vector` AND `fulltext-bm25` ON POSTGRESQL (memory M10):
+# `probe::pg::probe_into` adds both answers to the report `boot::engine`
+# asserts from server identity. wiki-db requires neither until W9.
+yadgar-store = { git = "https://github.com/yadgarhq/store.git", tag = "v0.9.0", features = [
+  "postgres",
+] }
 # In tonic 0.14 prost codegen moved out to tonic-prost; there is no "prost"
 # feature on tonic itself.
 tonic = { version = "0.14", default-features = false, features = [
@@ -44,8 +54,11 @@ tonic = { version = "0.14", default-features = false, features = [
   # speak TLS to it; the flag is opt-in and off, so it still does by default.
   "tls-ring",
 ] }
+tonic-prost = "0.14"
+prost = "0.14"
+prost-types = "0.14"
 # The shared instrumentation seam (D67), pinned by release tag like every in-org crate.
-yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.2.22", features = ["grpc"] }
+yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.0", features = ["grpc"] }
 # WHICH SIGNALS END THIS PROCESS, decided once for the estate rather than once
 # per repository (ADR-0526's pin, D19's rule). `boot::shutdown` was the fifth
 # copy of one function and the only one that did not match the other four, which
@@ -61,7 +74,7 @@ yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v
 # `asn1-rs`, `der-parser`, `oid-registry` and `nom`, plus `sha2` and the
 # `metrics` facade. The dependency subtree of this crate goes from 20 to 58
 # packages, which is what the original flag was buying. It buys the wrong thing:
-# `wiki-db-tls` expires 2026-12-01T19:35:07Z, cert-manager renews it, and a
+# `task-db-tls` (the template's certificate) expired 2026-12-01T19:35:07Z, cert-manager renews it, and a
 # process that read its leaf once at boot presents the old one until something
 # restarts it. See `src/rotate.rs`.
 #
@@ -76,14 +89,16 @@ yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v
 # ADR-0854) and verifies a client certificate against
 # LISTEN_TLS_CLIENT_CA_FILE when the mode is `optional` or `required`. Default
 # features stay on: `rotate` is the watcher above.
-yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v0.4.5", features = [
+yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v0.5.2", features = [
   "serve-tls",
 ] }
 sqlx = { version = "0.9", default-features = false, features = [
   "json",
   "runtime-tokio",
   "tls-rustls-ring",
-  "mysql",
+  # PostgreSQL only (ADR-1638). No `mysql`: a MariaDB server is refused at boot,
+  # by the engine check in `boot::engine`, not served.
+  "postgres",
   "macros",
 ] }
 # NO `signal` FEATURE. It was here for `boot::shutdown`'s own `signal::unix`
@@ -95,14 +110,16 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
+[build-dependencies]
+tonic-prost-build = "0.14"
 
 [dev-dependencies]
 # `tests/chart_request_deadline.rs` reads `min_request_timeout()`, the lowest
-# request timeout a caller can set. A DEV dependency while the wiki has no
-# handler. When the first handler lands it becomes a normal one:
-# `yadgar_dial::Deadline` bounds the pool wait by the caller's `grpc-timeout`
-# (ADR-1019; yadgarhq/task-db's `src/txn.rs` is the pattern).
-yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.2.39" }
+# request timeout a caller can set. A DEV dependency while wiki-db has no
+# handler. W3 makes it a normal one: `yadgar_dial::Deadline` bounds the pool
+# wait by the caller's `grpc-timeout` (ADR-1019; memory-db's `src/txn.rs` is
+# the pattern).
+yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.1" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 # `tests/serve_tls.rs` proves the serving transport with REAL handshakes, so it
 # needs a gRPC CLIENT to handshake with — which the shipped binary has no use

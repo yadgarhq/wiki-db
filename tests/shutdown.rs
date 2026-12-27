@@ -6,7 +6,7 @@
 //! sends SIGINT. It sends SIGTERM, waits out `terminationGracePeriodSeconds`,
 //! then SIGKILLs — so on every rolling update the drain was skipped entirely.
 //!
-//! **IT COSTS MORE HERE THAN IN `wiki`, because this process holds the
+//! **IT COSTS MORE HERE THAN IN `task`, because this process holds the
 //! transactions.** Nothing is corrupted: an unfinished transaction rolls back,
 //! which is what D8's compare-and-set already depends on. But the caller is told
 //! nothing and has to infer the outcome from a severed stream, and under D23

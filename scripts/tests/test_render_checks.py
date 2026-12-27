@@ -7,10 +7,10 @@ below took three rounds to get right and a second derivation gets them wrong in 
 new way. What changes here is named at the bottom of this docstring and nowhere
 else.
 
-WHAT A RENDER CHECK IS FOR. A toggle GATES a resource — it says "render a MariaDB".
+WHAT A RENDER CHECK IS FOR. A toggle GATES a resource — it says "render a Cluster".
 It does not DIAGNOSE a missing prerequisite: a toggle set true on a cluster with no
-mariadb-operator renders cleanly and then fails at apply with `no matches for kind
-MariaDB`, half-way through an install, naming a kind rather than an operator
+cloudnative-pg renders cleanly and then fails at apply with `no matches for kind
+Cluster`, half-way through an install, naming a kind rather than an operator
 somebody has to install. `templates/render-checks.yaml` turns that into a
 render-time refusal that names the operator, the API group and the toggle that asked
 for it.
@@ -19,7 +19,7 @@ THE TRAP, MEASURED ON helm 3.18.4 AND 4.3.0 AND NOT NEGOTIABLE, AND IT DECIDES H
 BOTH CASES BELOW ARE CONSTRUCTED. A plain `helm template` with NO `--api-versions`
 does not populate `.Capabilities.APIVersions` with CRD-backed groups at all — it
 carries helm's built-in Kubernetes groups and nothing else — so
-`.Capabilities.APIVersions.Has "k8s.mariadb.com/v1alpha1"` answers FALSE whatever the
+`.Capabilities.APIVersions.Has "postgresql.cnpg.io/v1"` answers FALSE whatever the
 cluster holds, and the check refuses for the RENDERER'S reason rather than for the
 target's. A red case built that way cannot tell "the check works" apart from "the
 renderer always answers false", which makes it no evidence at all.
@@ -112,7 +112,7 @@ list rather than reconstructing it:
   - `test_the_checks_are_unreachable_at_the_chart_defaults` cannot assert the
     defaults render NOTHING, because this chart's defaults render a Deployment, a
     Service, a ServiceAccount and a PodDisruptionBudget. It asserts instead that
-    they render no object of the checked group, and `test_mariadb.py` carries the
+    they render no object of the checked group, and `test_cnpg.py` carries the
     count those four objects are asserted against.
   - `render()` now passes `-f <chart>/ci/values.yaml` ahead of every other
     argument, when that file exists under the chart being rendered (ADR-0845,
@@ -146,7 +146,7 @@ CHART = REPO / "chart"
 # is what keeps three sibling `-db` charts from defining one name between them.
 CHART_NAME = "wiki-db"
 
-# THE TOGGLE BEHIND THE MariaDB CHECK, ALONE. `test_mariadb.py` imports THIS and not
+# THE TOGGLE BEHIND THE CLOUDNATIVEPG CHECK, ALONE. `test_cnpg.py` imports THIS and not
 # the union below, and the two are separate for a reason that is an assertion rather
 # than a preference: that file counts the objects a render produces against literals,
 # so a render of its that also created a ScaledObject would redden every count it
@@ -175,14 +175,14 @@ TOGGLES_ON = DATABASE_TOGGLE_ON + AUTOSCALING_TOGGLE_ON
 # to be and detects nothing.
 EXPECTED_RENDER_CHECKS = 2
 EXPECTED_CHECKS = {
-    # THE OPERATOR'S OWN GROUP. `k8s.mariadb.com/v1alpha1` is registered by
-    # mariadb-operator and by nothing else — unlike the Gateway API, which is a
+    # THE OPERATOR'S OWN GROUP. `postgresql.cnpg.io/v1` is registered by
+    # cloudnative-pg and by nothing else — unlike the Gateway API, which is a
     # specification several implementations register, so a check on it would name a
     # specification rather than an operator. The operator string is recorded beside
     # the toggle in `chart/values.yaml` too, and
-    # `test_mariadb.py::test_the_render_check_names_the_group_the_values_file_records`
+    # `test_cnpg.py::test_the_render_check_names_the_group_the_values_file_records`
     # is the gate that keeps the two one.
-    "k8s.mariadb.com/v1alpha1": "mariadb-operator",
+    "postgresql.cnpg.io/v1": "cloudnative-pg",
     # KEDA'S OWN GROUP, and it needs no argument the way Envoy Gateway's did in
     # `yadgarhq/platform`: `keda.sh/v1alpha1` is registered by KEDA and by nothing
     # else, so there is no sibling specification a check could name by mistake. The
@@ -200,7 +200,7 @@ EXPECTED_CHECKS = {
 # `test_every_declared_check_names_the_group_the_values_file_records` is the gate
 # that keeps them one.
 RECORDED_GROUP_PATHS = {
-    "k8s.mariadb.com/v1alpha1": ("database", "mariadbOperator", "apiVersion"),
+    "postgresql.cnpg.io/v1": ("database", "cnpgOperator", "apiVersion"),
     "keda.sh/v1alpha1": ("autoscaling", "kedaOperator", "apiVersion"),
 }
 
@@ -225,19 +225,19 @@ A_GROUP_NO_CHECK_ASKS_FOR = "monitoring.coreos.com/v1"
 FILLER_API_VERSIONS = ("--api-versions", A_GROUP_NO_CHECK_ASKS_FOR)
 
 # ── THE SHAPE OF `database.create`, AND THE ELEVEN WRITABLE SHAPES ───────────
-# `templates/render-checks.yaml` and `templates/mariadb.yaml` both gate on a BARE
+# `templates/render-checks.yaml` and `templates/cluster.yaml` both gate on a BARE
 # TRUTHINESS TEST, which is FAIL-OPEN on a string: measured identically on helm
 # 3.20.2 and 4.3.0, `database.create: "false"` — which reads as OFF to any human —
-# renders a MariaDB. ADR-0797 is the rule the refusal implements: `kindIs "bool"` on
+# renders a Cluster. ADR-0797 is the rule the refusal implements: `kindIs "bool"` on
 # the RAW value, with `hasKey` first because `kindOf` answers `invalid` both for a
 # deleted key and for an absent one and cannot tell them apart.
 
 # THE GROUP EVERY SHAPE RENDER NAMES, AND IT IS NOT OPTIONAL. Without it the truthy
-# shapes abort at the mariadb-operator CHECK instead of at the shape refusal, and a
+# shapes abort at the cloudnative-pg CHECK instead of at the shape refusal, and a
 # red case built on the exit code alone would redden for the renderer's reason while
 # reading as correct. Both refusals exit 1 (ADR-0794), so every assertion below
 # discriminates on the MESSAGE.
-MARIADB_API_VERSIONS = ("--api-versions", "k8s.mariadb.com/v1alpha1")
+CNPG_API_VERSIONS = ("--api-versions", "postgresql.cnpg.io/v1")
 
 # THE THREE ARMS OF THE REFUSAL, each with the phrase its message is recognised by
 # and the line that opens its block in the template. Two things follow from having
@@ -272,7 +272,7 @@ RAISE_MARKERS = ("error calling", "nil pointer", "can't evaluate field")
 # the ones that refuse. `test_the_shape_harness_measures_what_it_claims_to` is the
 # tripwire that a mis-built overlay cannot pass.
 #
-# `("render", n)` means exit 0 with n MariaDB objects. `("refuse", arm, kind)` means
+# `("render", n)` means exit 0 with n Cluster objects. `("refuse", arm, kind)` means
 # exit 1 with THAT arm's phrase, and — where the arm is the kind test — the helm
 # KIND NAME the message must print. The kind name is per row rather than shared:
 # asserting only the common phrase would pass an implementation that called every
@@ -307,7 +307,7 @@ SHAPES = (
 EXPECTED_SHAPES = 11
 EXPECTED_SHAPES_REFUSED = 9
 EXPECTED_SHAPES_RENDERED = 2
-# The MariaDB counts of the two shapes that render, in order. Both, because a
+# The Cluster counts of the two shapes that render, in order. Both, because a
 # template that rendered nothing under any shape would satisfy the first alone.
 EXPECTED_RENDERED_INSTANCES = (0, 1)
 
@@ -320,7 +320,7 @@ EXPECTED_RENDERED_INSTANCES = (0, 1)
 # refuses unless guarded first.
 
 # THE GROUP EVERY SHAPE RENDER NAMES. Four of the eleven database shapes are truthy
-# and reach the mariadb-operator check; by the same reasoning every truthy autoscaling
+# and reach the cloudnative-pg check; by the same reasoning every truthy autoscaling
 # shape here reaches the KEDA check, so every render carries this.
 KEDA_API_VERSIONS = ("--api-versions", "keda.sh/v1alpha1")
 
@@ -619,8 +619,8 @@ def exercise_one_pair_per_declared_check(
         # MEASURED AT ONE DECLARED CHECK, on helm 3.18.4 and 4.3.0 with identical
         # output. `+ FILLER_API_VERSIONS`, both tripwires here and
         # `test_the_red_argv_builder_keeps_the_filler_at_one_check` were deleted
-        # together, over a copy of this chart reduced to its mariadb check alone. The
-        # chart's own red case went red on `the red render for mariadb-operator passed
+        # together, over a copy of this chart reduced to its CloudNativePG check alone. The
+        # chart's own red case went red on `the red render for cloudnative-pg passed
         # --api-versions 0 times; 1 is the whole construction`. An earlier revision of
         # this comment asserted the opposite and was wrong. That is a strengthening,
         # not a licence to drop either: the next chart this file is copied into
@@ -759,7 +759,7 @@ def test_every_declared_check_names_the_group_the_values_file_records():
     finds no disagreement among zero of them and reports a pass, which is the failure
     every count in this file is a literal to prevent.
 
-    `test_mariadb.py` carries the same assertion for its own group alone, written
+    `test_cnpg.py` carries the same assertion for its own group alone, written
     before this one generalised it. It is left where it is: it is the file a reader of
     the database change opens, and a second independent statement of a property costs
     nothing.
@@ -837,8 +837,8 @@ def test_the_red_argv_builder_keeps_the_filler_at_one_check():
 
     MEASURED AT ONE DECLARED CHECK, on helm 3.18.4 and 4.3.0 with identical output.
     The filler, both tripwires and this case were deleted together, over a copy of this
-    chart reduced to its mariadb check alone. The chart's own red case went red on
-    `the red render for mariadb-operator passed --api-versions 0 times; 1 is the whole
+    chart reduced to its CloudNativePG check alone. The chart's own red case went red on
+    `the red render for cloudnative-pg passed --api-versions 0 times; 1 is the whole
     construction`. TWO earlier revisions of this docstring were wrong here. The first
     claimed the tripwires were the suite's only witness. The second scoped that claim
     to the chart's own red cases at one check. The count assertion refutes both.
@@ -1000,7 +1000,7 @@ def test_the_checks_are_unreachable_at_the_chart_defaults():
     IT CANNOT ASSERT THE DEFAULTS RENDER NOTHING, which is what the `platform`
     reference this file was copied from asserts. This chart's defaults render a
     Deployment, a Service, a ServiceAccount and a PodDisruptionBudget, and they must
-    keep doing so — `test_mariadb.py::test_the_default_render_is_unchanged_and_
+    keep doing so — `test_cnpg.py::test_the_default_render_is_unchanged_and_
     creates_no_database_instance` is where that set is counted against a literal.
     What is asserted here is the half that belongs to the render check: no object of
     a checked group is rendered at the defaults, so no check was reached.
@@ -1038,16 +1038,16 @@ def shape_overlay(body: str, destination: Path) -> Path:
 
 
 def render_the_shape(chart: Path, body: str, destination: Path):
-    """One shape rendered, NAMING mariadb-operator's group.
+    """One shape rendered, NAMING cloudnative-pg's group.
 
     THE `--api-versions` IS LOAD-BEARING. Four of these shapes are truthy, so without
-    it they reach the mariadb-operator render check and abort THERE — the refusal for
+    it they reach the cloudnative-pg render check and abort THERE — the refusal for
     the renderer's reason, not for the shape's. The red cases below would then redden
     correctly while proving nothing, which is why every shape carries it and every
     assertion discriminates on the message rather than on the exit code.
     """
     overlay = shape_overlay(body, destination)
-    return render(chart, "--values", str(overlay), *MARIADB_API_VERSIONS)
+    return render(chart, "--values", str(overlay), *CNPG_API_VERSIONS)
 
 
 def examine_the_shapes(chart: Path, destination: Path) -> tuple[list[str], int, int, list[int]]:
@@ -1063,7 +1063,7 @@ def examine_the_shapes(chart: Path, destination: Path) -> tuple[list[str], int, 
 
     for label, body, expectation in SHAPES:
         result = render_the_shape(chart, body, destination / label)
-        instances = result.stdout.count("kind: MariaDB")
+        instances = result.stdout.count("kind: Cluster")
 
         if expectation[0] == "render":
             wanted = expectation[1]
@@ -1076,7 +1076,7 @@ def examine_the_shapes(chart: Path, destination: Path) -> tuple[list[str], int, 
             rendered_instances.append(instances)
             if instances != wanted:
                 failures.append(
-                    f"{label}: rendered {instances} MariaDB objects, expected {wanted}"
+                    f"{label}: rendered {instances} Cluster objects, expected {wanted}"
                 )
             continue
 
@@ -1084,7 +1084,7 @@ def examine_the_shapes(chart: Path, destination: Path) -> tuple[list[str], int, 
         phrase = SHAPE_ARMS[arm][0]
         if result.returncode == 0:
             failures.append(
-                f"{label}: rendered {instances} MariaDB objects and was NOT refused — "
+                f"{label}: rendered {instances} Cluster objects and was NOT refused — "
                 f"the {arm} arm did not fire"
             )
             continue
@@ -1206,8 +1206,8 @@ def test_the_shape_harness_measures_what_it_claims_to(tmp_path):
     """
     reaching = render_the_shape(CHART, "database:\n  create: true\n", tmp_path / "reaching")
     assert reaching.returncode == 0, reaching.stderr
-    assert reaching.stdout.count("kind: MariaDB") == 1, (
-        "an overlay setting `database.create: true` rendered no MariaDB, so it did "
+    assert reaching.stdout.count("kind: Cluster") == 1, (
+        "an overlay setting `database.create: true` rendered no Cluster, so it did "
         "not reach the key and no row of the table below measures anything"
     )
 
@@ -1217,7 +1217,7 @@ def test_the_shape_harness_measures_what_it_claims_to(tmp_path):
 
 
 def test_every_writable_shape_of_the_toggle_is_a_bool_or_refused(tmp_path):
-    """M1. Eleven shapes examined: nine refused, two rendered (0 and 1 MariaDB).
+    """M1. Eleven shapes examined: nine refused, two rendered (0 and 1 Cluster).
 
     THE COUNTS ARE ASSERTED, so a row deleted from SHAPES reddens this gate rather
     than letting it quietly examine one fewer. The two that render are BOTH asserted,
@@ -1235,7 +1235,7 @@ def test_every_writable_shape_of_the_toggle_is_a_bool_or_refused(tmp_path):
     )
     assert len(rendered_instances) == EXPECTED_SHAPES_RENDERED, rendered_instances
     assert tuple(rendered_instances) == EXPECTED_RENDERED_INSTANCES, (
-        f"the shapes that render produced {tuple(rendered_instances)} MariaDB "
+        f"the shapes that render produced {tuple(rendered_instances)} Cluster "
         f"objects, expected {EXPECTED_RENDERED_INSTANCES}"
     )
     print(
@@ -1255,7 +1255,7 @@ def test_stripping_an_arm_of_the_refusal_reddens_the_shapes_it_owns(tmp_path):
 
     THE THREE ARMS FAIL DIFFERENTLY WHEN STRIPPED, and that is stated rather than
     smoothed over. Stripping `kindIs` restores the FAIL-OPEN: `"false"`, `"no"`,
-    `"true"` and `1` render a MariaDB again, which is asserted below by name.
+    `"true"` and `1` render a Cluster again, which is asserted below by name.
     Stripping either `hasKey` arm does not open a hole — the kind test still refuses
     a deleted key — it DEGRADES THE MESSAGE, from one that explains that helm deleted
     the adopter's key into one that reports `invalid`, or into a raw template raise.
@@ -1296,7 +1296,7 @@ def test_stripping_the_kind_test_puts_the_four_wrong_on_shapes_back(tmp_path):
     The arm-by-arm case above asserts that each arm's shapes stop being refused. This
     one asserts WHAT THAT COSTS for the arm that guards the fail-open, in the only
     terms that matter: with `kindIs` gone, `database.create: "false"` renders a
-    MariaDB. A red case that asserted only "the suite went red" would be satisfied by
+    Cluster. A red case that asserted only "the suite went red" would be satisfied by
     a template that broke in any way at all.
     """
     copy = tmp_path / "chart"
@@ -1309,8 +1309,8 @@ def test_stripping_the_kind_test_puts_the_four_wrong_on_shapes_back(tmp_path):
     for label in wrong_on:
         result = render_the_shape(copy, bodies[label], tmp_path / "renders" / label)
         assert result.returncode == 0, result.stderr
-        assert result.stdout.count("kind: MariaDB") == 1, (
-            f"{label} did not render a MariaDB with the kind test stripped, so this "
+        assert result.stdout.count("kind: Cluster") == 1, (
+            f"{label} did not render a Cluster with the kind test stripped, so this "
             f"construction does not reproduce the fail-open it is named for"
         )
 

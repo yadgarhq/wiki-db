@@ -186,59 +186,24 @@ def test_a_nulled_database_block_is_still_refused_at_render() -> None:
     assert result.returncode != 0, "a nulled database block rendered"
 
 
-# THE DATABASE ACCOUNT'S OWN CAP (ADR-1006, yaadgaar #200). mariadb-operator
-# writes `maxUserConnections: 20` on the User it creates from
-# `MariaDB.spec.username` (measured live on kind-yadgar, 2026-10-24), and the
-# MariaDB CRD has no knob for it. `yadgar-store` refuses at boot when
-# maxConnections x REPLICAS exceeds that cap. The pod connects as that account
-# until the cutover to the app account below (ADR-1142 rule 9), so the shipped
-# pool, at the most replicas this chart can run, must still fit 20.
-OPERATOR_WRITTEN_USER_CAP = 20
-
-
-def test_the_shipped_pool_fits_the_operator_written_user_cap() -> None:
+# THE ENGINE'S OWN CEILING (D4, ADR-1006). The CloudNativePG app role has no
+# connection limit of its own, so the bound that applies is the engine's:
+# `yadgar-store` refuses at boot when maxConnections x REPLICAS exceeds
+# engineMaxConnections - engineOperatorReserve. The shipped pool, at the most
+# replicas this chart can run plus one surge pod, must fit it.
+def test_the_shipped_pool_fits_the_engine_with_a_surge_pod() -> None:
     import yaml
 
     values = yaml.safe_load((CHART / "values.yaml").read_text())
-    pool = values["database"]["maxConnections"]
-    replicas = max(values["autoscaling"]["maxReplicas"], values["replicaCount"])
-    assert pool * replicas <= OPERATOR_WRITTEN_USER_CAP, (
-        f"database.maxConnections {pool} x {replicas} replicas = {pool * replicas} "
-        f"exceeds the operator-written MAX_USER_CONNECTIONS {OPERATOR_WRITTEN_USER_CAP}"
-    )
-
-
-# THE APP ACCOUNT'S CAP (ADR-1142, yaadgaar #411). The chart owns the app
-# account's User and computes its `maxUserConnections` as
-# (max(autoscaling.maxReplicas, replicaCount) + rollingUpdate.maxSurge) x
-# database.maxConnections + 1. At the shipped values that is (6 + 1) x 3 + 1.
-# `test_app_account.py` varies each input; this pins the shipped number.
-SHIPPED_APP_USER_CAP = 22
-
-
-def test_the_shipped_app_user_cap_is_computed_from_the_pool() -> None:
-    import yaml
-
-    result = render(
-        "--set",
-        "database.create=true",
-        "--set",
-        "database.createAppAccount=true",
-        "--api-versions",
-        "k8s.mariadb.com/v1alpha1",
-    )
-    assert result.returncode == 0, result.stderr
-    (user,) = [
-        d
-        for d in yaml.safe_load_all(result.stdout)
-        if isinstance(d, dict) and d.get("kind") == "User"
-    ]
-    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    db = values["database"]
+    pool = db["maxConnections"]
     replicas = max(values["autoscaling"]["maxReplicas"], values["replicaCount"])
     surge = values["rollingUpdate"]["maxSurge"]
-    pool = values["database"]["maxConnections"]
-    assert (replicas + surge) * pool + 1 == SHIPPED_APP_USER_CAP
-    assert user["spec"]["maxUserConnections"] == SHIPPED_APP_USER_CAP
+    headroom = db["engineMaxConnections"] - db["engineOperatorReserve"]
+    assert pool * (replicas + surge) <= headroom, (
+        f"database.maxConnections {pool} x ({replicas} + {surge}) replicas exceeds "
+        f"engineMaxConnections - engineOperatorReserve = {headroom}"
+    )
 
 
 def test_the_shipped_pool_is_three_per_replica() -> None:
@@ -248,9 +213,8 @@ def test_the_shipped_pool_is_three_per_replica() -> None:
 
 
 # THE UPPER BOUNDS (yaadgaar 485). `engineOperatorReserve` is headroom INSIDE the engine's
-# connection ceiling, and MariaDB's `max_connections` tops out at 100000. The two durations
-# are capped at 31536000 s (one year, `idleTimeoutSeconds` being MariaDB's largest
-# `wait_timeout`; for `maxLifetimeSeconds` it is only a sane-range cap). Past the
+# connection ceiling, capped at 100000. The two durations are capped at 31536000 s (one
+# year, a sane-range cap). Past the
 # bound a values file used to render a nonsense integer (1e20 rendered
 # "-9223372036854775808", a silent `int64` overflow).
 BOUNDED = [

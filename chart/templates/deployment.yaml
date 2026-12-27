@@ -228,22 +228,16 @@ spec:
               value: {{ .Values.database.name | quote }}
             - name: DB_USER
               value: {{ .Values.database.user | quote }}
-            # ONE ssl-mode for BOTH connections the pod opens: D7's boot probe
-            # and the serving pool. They used to be described separately, and
-            # the probe's description carried no ssl-mode at all — so it ran on
-            # sqlx's `preferred` default, which falls back to an unencrypted
-            # connection, while the pool beside it required TLS.
-            #
-            # There is deliberately no DB_REQUIRE_TLS here. The binary REFUSES
-            # to boot when that key is set, rather than ignoring an operator who
-            # used it to ask for a transport guarantee it can no longer give.
+            # ONE sslmode (libpq's) for BOTH connections the pod opens: D7's
+            # boot engine check and the serving pool, built from one set of
+            # options so they cannot disagree about TLS.
             - name: DB_SSL_MODE
               value: {{ .Values.database.sslMode | quote }}
             {{- if .Values.database.sslCaSecret }}
-            # THE AUTHORITY the two verifying modes check the engine against, and
-            # the half a mode alone is not. RENDERED ONLY WHEN A SECRET IS NAMED,
-            # so a deployment on `required` — the default, which checks no
-            # certificate — sends the binary nothing and behaves as before.
+            # THE AUTHORITY `verify-full` checks the engine against, and the half
+            # a mode alone is not. RENDERED ONLY WHEN A SECRET IS NAMED, so a
+            # deployment on `require` — the default, which checks no certificate —
+            # sends the binary nothing.
             #
             # A PATH, never a PEM (D80), and the binary treats an empty value as
             # no authority rather than as a path it must open. That matters here:
@@ -256,7 +250,7 @@ spec:
             # D4's arithmetic, both halves of it. The binary refuses to boot
             # when maxConnections x REPLICAS exceeds the engine's ceiling less
             # the reserve below, so an engine with a smaller ceiling than stock
-            # MariaDB's 151 needs all four to be settable.
+            # PostgreSQL's 100 needs all four to be settable.
             - name: DB_MAX_CONNECTIONS
               value: {{ .Values.database.maxConnections | int64 | quote }}
             - name: DB_ENGINE_MAX_CONNECTIONS
@@ -520,7 +514,7 @@ spec:
             # open until probe-and-migrate have finished, so failing repeatedly
             # before that is the intended state rather than a regression. That
             # clause is true HERE and only here — this service owns an engine.
-            # `gateway`, `iam` and `wiki` own none and say so in their own crate
+            # `gateway`, `iam` and `task` own none and say so in their own crate
             # docs; their charts state the sub-second reason instead.
             #
             # WHAT THIS DOES NOT FIX: a wedged process that keeps its socket open
