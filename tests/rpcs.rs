@@ -1,13 +1,9 @@
-//! W3 serves `CreateWikiPage` and the three reads; `UpdateWikiPage`,
-//! `DeleteWikiPage`, the two history reads and `LookupWrite` answer
-//! `UNIMPLEMENTED` until W4.
+//! W4 serves all nine `WikiDbService` RPCs (W3 served four).
 //!
 //! **OVER THE WIRE, AND WITH THE SERVICE'S OWN MESSAGE.** A server that never
-//! registered `WikiDbService` also answers `UNIMPLEMENTED` for every path, so
-//! the status alone would pass against a binary that serves nothing. Each stub
-//! case therefore also asserts the message the stub writes, which names the
-//! RPC. The four served RPCs are sent no scope, so each answers its own
-//! refusal before the lazy pool is touched.
+//! registered `WikiDbService` answers `UNIMPLEMENTED` for every path, so each
+//! RPC is sent no scope and must answer wiki-db's own scope refusal, before
+//! the lazy pool is touched.
 
 use std::time::Duration;
 
@@ -79,26 +75,38 @@ where
         .expect_err(rpc)
 }
 
-fn assert_stub(rpc: &str, status: &tonic::Status) {
-    assert_eq!(status.code(), Code::Unimplemented, "{rpc}: {status:?}");
-    assert!(
-        status.message().contains(&format!("WikiDbService.{rpc}")),
-        "{rpc}: the message must come from wiki-db's own stub, got {:?}",
-        status.message()
-    );
-}
-
 #[tokio::test]
-async fn the_w4_rpcs_answer_unimplemented_and_the_w3_rpcs_are_served() {
+async fn every_rpc_is_served_and_refuses_a_request_with_no_scope() {
     let channel = serve().await;
-    let stubs = [
+    let served = [
+        (
+            "CreateWikiPage",
+            call(&channel, "CreateWikiPage", CreateWikiPageRequest::default()).await,
+        ),
         (
             "UpdateWikiPage",
             call(&channel, "UpdateWikiPage", UpdateWikiPageRequest::default()).await,
         ),
         (
+            "GetWikiPage",
+            call(&channel, "GetWikiPage", GetWikiPageRequest::default()).await,
+        ),
+        (
+            "BatchGetWikiPages",
+            call(
+                &channel,
+                "BatchGetWikiPages",
+                BatchGetWikiPagesRequest::default(),
+            )
+            .await,
+        ),
+        (
             "DeleteWikiPage",
             call(&channel, "DeleteWikiPage", DeleteWikiPageRequest::default()).await,
+        ),
+        (
+            "ListWikiPages",
+            call(&channel, "ListWikiPages", ListWikiPagesRequest::default()).await,
         ),
         (
             "ListWikiPageVersions",
@@ -123,37 +131,7 @@ async fn the_w4_rpcs_answer_unimplemented_and_the_w3_rpcs_are_served() {
             call(&channel, "LookupWrite", LookupWriteRequest::default()).await,
         ),
     ];
-    for (rpc, status) in &stubs {
-        assert_stub(rpc, status);
-    }
-    let served = [
-        (
-            "CreateWikiPage",
-            call(&channel, "CreateWikiPage", CreateWikiPageRequest::default()).await,
-        ),
-        (
-            "GetWikiPage",
-            call(&channel, "GetWikiPage", GetWikiPageRequest::default()).await,
-        ),
-        (
-            "BatchGetWikiPages",
-            call(
-                &channel,
-                "BatchGetWikiPages",
-                BatchGetWikiPagesRequest::default(),
-            )
-            .await,
-        ),
-        (
-            "ListWikiPages",
-            call(&channel, "ListWikiPages", ListWikiPagesRequest::default()).await,
-        ),
-    ];
-    assert_eq!(
-        stubs.len() + served.len(),
-        9,
-        "WikiDbService declares nine RPCs"
-    );
+    assert_eq!(served.len(), 9, "WikiDbService declares nine RPCs");
     for (rpc, status) in &served {
         assert_eq!(status.code(), Code::InvalidArgument, "{rpc}: {status:?}");
         assert!(status.message().contains("scope"), "{rpc}: {status:?}");

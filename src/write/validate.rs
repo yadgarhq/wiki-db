@@ -39,6 +39,21 @@ pub fn key(idempotency: Option<&Idempotency>) -> Result<&str, Status> {
     Ok(key)
 }
 
+/// A caller fingerprint as received (ADR-1051 rule 4), as task-db reads it.
+/// EMPTY MEANS ABSENT: proto3 `bytes` has no presence bit. Present, it is
+/// exactly 32 bytes or refused.
+pub fn caller_fingerprint(bytes: &[u8]) -> Result<Option<[u8; 32]>, Status> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    <[u8; 32]>::try_from(bytes).map(Some).map_err(|_| {
+        Status::invalid_argument(format!(
+            "caller_fingerprint must be empty or exactly 32 bytes, not {}",
+            bytes.len()
+        ))
+    })
+}
+
 /// Check a create and resolve what it stores.
 pub fn create(scope: &Scope, page: &WikiPage) -> Result<Insert, Status> {
     let meta = page.meta.clone().unwrap_or_default();

@@ -12,13 +12,16 @@ SQL dialects), D69 (the boot check), D70 (how the protos get here), ADR-1633
 
 ## What this release serves
 
-Stages W2 and W3 of the plan: boot, TLS, the schema and the chart (W2), and
-`CreateWikiPage`, `GetWikiPage`, `BatchGetWikiPages` and `ListWikiPages` (W3).
-A PROJECT page is readable inside its project only while the chart states both
-`projectValidation` knobs `enforcing`; otherwise it reads as owner-only (wiki
-plan WO18 (g)). The other five RPCs answer `UNIMPLEMENTED`, and the message
-names the RPC; W4 serves update, delete, the two history reads and
-`LookupWrite`.
+Stages W2, W3 and W4 of the plan: boot, TLS, the schema and the chart (W2);
+`CreateWikiPage`, `GetWikiPage`, `BatchGetWikiPages` and `ListWikiPages` (W3);
+and `UpdateWikiPage`, `DeleteWikiPage`, `ListWikiPageVersions`,
+`GetWikiPageVersion` and `LookupWrite` (W4). A PROJECT page is readable inside
+its project only while the chart states both `projectValidation` knobs
+`enforcing`; otherwise it reads as owner-only (wiki plan WO18 (g)). Writes are
+owner-only compare-and-set at READ COMMITTED: the claim, then the page row
+lock, then the version row copied from the locked row. A delete is soft and
+writes no version row. History reads are gated on the current page's read
+predicate.
 
 | Migration | Name                       | What it does                                                                                                                                     |
 | --------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |

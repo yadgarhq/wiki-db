@@ -259,3 +259,210 @@ pub fn assert_wiki_id(id: &str) {
         "{id} does not match {ID_RE}"
     );
 }
+
+// ── W4: update, delete, history and LookupWrite ─────────────────────────────
+
+/// A page with only `content` set, for an update masked `["content"]`.
+pub fn content(text: &str) -> WikiPage {
+    WikiPage {
+        content: text.into(),
+        ..Default::default()
+    }
+}
+
+/// A 32-byte caller fingerprint filled with `byte`.
+pub fn fingerprint(byte: u8) -> Vec<u8> {
+    vec![byte; 32]
+}
+
+/// `UpdateWikiPage` as the caller states it, every field named.
+pub struct Update<'a> {
+    pub scope: &'a Scope,
+    pub id: &'a str,
+    pub expect_version: u64,
+    pub page: WikiPage,
+    pub paths: &'a [&'a str],
+    pub key: &'a str,
+    pub caller: Vec<u8>,
+}
+
+impl World {
+    pub async fn update_with(&self, u: Update<'_>) -> Result<UpdateWikiPageResponse, Status> {
+        self.db
+            .update_wiki_page(Request::new(UpdateWikiPageRequest {
+                idempotency: Some(Idempotency { key: u.key.into() }),
+                scope: Some(u.scope.clone()),
+                id: u.id.into(),
+                expect_version: u.expect_version,
+                page: Some(u.page),
+                update_mask: Some(prost_types::FieldMask {
+                    paths: u.paths.iter().map(|p| (*p).to_string()).collect(),
+                }),
+                caller_fingerprint: u.caller,
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    /// `UpdateWikiPage` with a fresh key and no caller fingerprint.
+    pub async fn update(
+        &self,
+        scope: &Scope,
+        id: &str,
+        expect_version: u64,
+        page: WikiPage,
+        paths: &[&str],
+    ) -> Result<UpdateWikiPageResponse, Status> {
+        self.update_with(Update {
+            scope,
+            id,
+            expect_version,
+            page,
+            paths,
+            key: &fresh_key(),
+            caller: Vec::new(),
+        })
+        .await
+    }
+
+    /// Update `content` to `text` at `expect_version`, panicking on a refusal.
+    pub async fn edited(&self, scope: &Scope, id: &str, expect_version: u64, text: &str) {
+        self.update(scope, id, expect_version, content(text), &["content"])
+            .await
+            .expect("update");
+    }
+
+    pub async fn delete_with(
+        &self,
+        scope: &Scope,
+        id: &str,
+        expect_version: u64,
+        key: &str,
+        caller: Vec<u8>,
+    ) -> Result<DeleteWikiPageResponse, Status> {
+        self.db
+            .delete_wiki_page(Request::new(DeleteWikiPageRequest {
+                idempotency: Some(Idempotency { key: key.into() }),
+                scope: Some(scope.clone()),
+                id: id.into(),
+                expect_version,
+                caller_fingerprint: caller,
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    pub async fn delete(
+        &self,
+        scope: &Scope,
+        id: &str,
+        expect_version: u64,
+    ) -> Result<DeleteWikiPageResponse, Status> {
+        self.delete_with(scope, id, expect_version, &fresh_key(), Vec::new())
+            .await
+    }
+
+    pub async fn versions(
+        &self,
+        scope: &Scope,
+        id: &str,
+        page_size: i32,
+        page_token: &str,
+    ) -> Result<ListWikiPageVersionsResponse, Status> {
+        self.db
+            .list_wiki_page_versions(Request::new(ListWikiPageVersionsRequest {
+                scope: Some(scope.clone()),
+                id: id.into(),
+                page_size,
+                page_token: page_token.into(),
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    pub async fn get_version(
+        &self,
+        scope: &Scope,
+        id: &str,
+        version: u64,
+    ) -> Result<WikiPage, Status> {
+        self.db
+            .get_wiki_page_version(Request::new(GetWikiPageVersionRequest {
+                scope: Some(scope.clone()),
+                id: id.into(),
+                version,
+            }))
+            .await
+            .map(|r| r.into_inner().page.expect("page"))
+    }
+
+    pub async fn lookup(
+        &self,
+        scope: &Scope,
+        key: &str,
+        rpc: WriteRpc,
+        caller: Vec<u8>,
+    ) -> Result<LookupWriteResponse, Status> {
+        self.db
+            .lookup_write(Request::new(LookupWriteRequest {
+                scope: Some(scope.clone()),
+                idempotency: Some(Idempotency { key: key.into() }),
+                rpc: rpc as i32,
+                caller_fingerprint: caller,
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    /// The version rows of `id`, as `(version, content)`, oldest first, read
+    /// past every predicate.
+    pub async fn version_rows(&self, id: &str) -> Vec<(i64, String)> {
+        sqlx::query_as(
+            "SELECT version, content FROM wiki_page_version WHERE page_id = $1 ORDER BY version",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .expect("version rows")
+    }
+
+    /// Every row in `wiki_page_version`, whatever page it belongs to.
+    pub async fn all_version_rows(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM wiki_page_version")
+            .fetch_one(&self.pool)
+            .await
+            .expect("count")
+    }
+
+    /// The stored `version` and `deleted_at IS NOT NULL` of `id`.
+    pub async fn stored_state(&self, id: &str) -> (i64, bool) {
+        sqlx::query_as("SELECT version, deleted_at IS NOT NULL FROM wiki_page WHERE id = $1")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .expect("state")
+    }
+
+    /// Schema 2's rule (ADR-1668): the version row at the page's current
+    /// version holds exactly the page row's content columns.
+    pub async fn assert_head_row_equals_page(&self, id: &str) {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+               SELECT 1 FROM wiki_page p JOIN wiki_page_version v
+                 ON v.page_id = p.id AND v.version = p.version
+               WHERE p.id = $1
+                 AND v.name = p.name AND v.title = p.title AND v.content = p.content
+                 AND v.content_bytes = p.content_bytes AND v.category = p.category
+                 AND v.tags = p.tags AND v.links = p.links AND v.updated_by = p.updated_by
+                 AND v.created_at = p.updated_at)",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .expect("head row");
+        assert!(
+            same,
+            "{id}: the version row at the current version must equal the page row"
+        );
+    }
+}
