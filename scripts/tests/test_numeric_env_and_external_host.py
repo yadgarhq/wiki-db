@@ -13,13 +13,13 @@ values-file 1e20 to -9223372036854775808) and parses a leading-zero string as oc
 (`0123` to 83, `08` to 0), so the check takes at most 18 digits with no leading zero,
 a number below 1e18, and a `database.port` of at most 65535.
 
-EXTERNAL HOST WITH `database.create: true` (385). `templates/mariadb.yaml` names the
-MariaDB CR from `database.host`, so an RDS endpoint there renders a CR named after the
-endpoint. A render check refuses `create: true` unless `host` is one DNS-1035 label of
-at most 52 characters (a Service is named after the CR, and the StatefulSet's pod
-revision label is `<name>-<hash of up to 10>`, at most 63).
+EXTERNAL HOST WITH `database.create: true` (385). `templates/cluster.yaml` names the
+CloudNativePG Cluster from `database.host` without its `-rw`, so an RDS endpoint there
+would render a Cluster named after the endpoint. A render check refuses `create: true`
+unless `host` is `<cluster>-rw` with `<cluster>` one DNS-1035 label of at most 50
+characters (CloudNativePG's longest suffix, `-replication`, must still fit 63).
 The red case mutates VALUES, not the template: both sides read one key, so a values
-edit is invisible to the contract gate in `test_mariadb.py`.
+edit is invisible to the contract gate in `test_cnpg.py`.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ CHART = REPO / "chart"
 CI_VALUES = CHART / "ci" / "values.yaml"
 NAME = yaml.safe_load((CHART / "Chart.yaml").read_text())["name"]
 SCHEMA = json.loads((CHART / "values.schema.json").read_text())
-MARIADB = ("--api-versions", "k8s.mariadb.com/v1alpha1")
+CNPG = ("--api-versions", "postgresql.cnpg.io/v1")
 KEDA = ("--api-versions", "keda.sh/v1alpha1")
 BIG = (1000000, 2147483648)
 
@@ -232,15 +232,19 @@ REFUSED_HOSTS = [
     "0abc",
     "",
     "has space",
+    "a" * 51 + "-rw",
+    "wiki-db",
+    "-rw",
 ]
-ACCEPTED_HOSTS = ["iam-db-mariadb", "a", "a" * 52, "db1"]
+# `<cluster>-rw`, the cluster a DNS-1035 label of at most 50 characters.
+ACCEPTED_HOSTS = ["iam-db-rw", "a-rw", "a" * 50 + "-rw", "db1-rw"]
 
 
 @pytest.mark.parametrize("host", REFUSED_HOSTS, ids=lambda h: h[:20] or "empty")
 def test_create_true_with_a_host_that_is_not_one_dns_label_is_refused(tmp_path, host):
     overlay = write(tmp_path, {"database": {"host": host, "create": True}})
-    result = render(overlay, *MARIADB)
-    assert result.returncode != 0, "rendered a MariaDB CR named after the host"
+    result = render(overlay, *CNPG)
+    assert result.returncode != 0, "rendered a Cluster named after the host"
     assert "database.host" in result.stderr
     assert "database.create" in result.stderr
     assert "database.create: false" in result.stderr  # tells the adopter the way out
@@ -248,16 +252,31 @@ def test_create_true_with_a_host_that_is_not_one_dns_label_is_refused(tmp_path, 
 
 def test_the_refusal_is_the_host_check_and_not_the_operator_check(tmp_path):
     """With the operator's group present the refusal must be about the host."""
-    result = render(write(tmp_path, {"database": {"host": EXTERNAL, "create": True}}), *MARIADB)
-    assert "mariadb-operator" not in result.stderr
+    result = render(write(tmp_path, {"database": {"host": EXTERNAL, "create": True}}), *CNPG)
+    assert "cloudnative-pg" not in result.stderr
 
 
 @pytest.mark.parametrize("host", ACCEPTED_HOSTS, ids=lambda h: h[:20])
 def test_create_true_with_one_dns_label_renders_the_cr_named_after_it(tmp_path, host):
-    result = render(write(tmp_path, {"database": {"host": host, "create": True}}), *MARIADB)
+    cluster = host.removesuffix("-rw")
+    body = {"database": {"host": host, "create": True, "passwordSecret": f"{cluster}-app"}}
+    result = render(write(tmp_path, body), *CNPG)
     assert result.returncode == 0, result.stderr
-    kinds = [d for d in yaml.safe_load_all(result.stdout) if d and d.get("kind") == "MariaDB"]
-    assert [d["metadata"]["name"] for d in kinds] == [host]
+    kinds = [d for d in yaml.safe_load_all(result.stdout) if d and d.get("kind") == "Cluster"]
+    assert [d["metadata"]["name"] for d in kinds] == [cluster]
+
+
+def test_create_true_with_a_password_secret_cloudnative_pg_does_not_write_is_refused(tmp_path):
+    """CloudNativePG writes the owner's password into `<cluster>-app` and nowhere else.
+
+    A `database.passwordSecret` naming another Secret would mount one nothing writes,
+    and the pod would fail to connect rather than fail to render.
+    """
+    body = {"database": {"host": "other-rw", "create": True, "passwordSecret": "wiki-db-app"}}
+    result = render(write(tmp_path, body), *CNPG)
+    assert result.returncode != 0, "rendered a Cluster whose Secret the pod does not mount"
+    assert "database.passwordSecret" in result.stderr, result.stderr
+    assert '"other-app"' in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize("host", [EXTERNAL, "UpperCase"])
@@ -284,9 +303,9 @@ REPLICA_KNOBS = [
     (("replicaCount",), "Deployment", ("spec", "replicas")),
     (("autoscaling", "minReplicas"), "ScaledObject", ("spec", "minReplicaCount")),
     (("autoscaling", "maxReplicas"), "ScaledObject", ("spec", "maxReplicaCount")),
-    (("database", "instance", "replicas"), "MariaDB", ("spec", "replicas")),
+    (("database", "instance", "replicas"), "Cluster", ("spec", "instances")),
 ]
-API = (*KEDA, *MARIADB)
+API = (*KEDA, *CNPG)
 
 
 def replica_overlay(path: tuple[str, ...], value) -> dict:
@@ -358,8 +377,8 @@ def test_a_non_whole_number_in_the_other_replica_knobs_is_refused_by_name(tmp_pa
     assert ".".join(path) in result.stderr, result.stderr
 
 
-def test_the_mariadb_replica_check_is_silent_when_no_instance_is_rendered(tmp_path):
-    """`database.create: false` renders no MariaDB CR, so its replicas is not read."""
+def test_the_cluster_replica_check_is_silent_when_no_instance_is_rendered(tmp_path):
+    """`database.create: false` renders no Cluster, so its replicas is not read."""
     overlay = write(tmp_path, {"database": {"create": False, "instance": {"replicas": "abc"}}})
     assert render(overlay, *API).returncode == 0
 
@@ -446,9 +465,8 @@ def test_the_max_replicas_ceiling_is_not_read_while_autoscaling_is_off(tmp_path)
 
 
 # --- 645: database.instance.replicas >= 1 while database.create is true ---------------
-# `replicas: 0` rendered a MariaDB with no pods. The floor is 1, not 3: `values.yaml` and
-# the MariaDB plan both keep one replica, and say more than one is Galera; no document
-# sets a Galera minimum, so none is invented here.
+# `replicas: 0` rendered a Cluster with no instances. The floor is 1: `values.yaml` keeps
+# one instance.
 
 INSTANCE_REPLICAS = ("database", "instance", "replicas")
 
@@ -464,14 +482,14 @@ def test_create_true_with_instance_replicas_zero_is_refused_by_name(tmp_path, va
 def test_create_true_with_instance_replicas_one_or_more_renders(tmp_path, value):
     result = render(write(tmp_path, replica_overlay(INSTANCE_REPLICAS, value)), *API)
     assert result.returncode == 0, result.stderr
-    assert rendered_field(result.stdout, "MariaDB", ("spec", "replicas")) == int(value)
+    assert rendered_field(result.stdout, "Cluster", ("spec", "instances")) == int(value)
 
 
 def test_the_instance_replicas_floor_is_not_read_while_create_is_false(tmp_path):
     body = {"database": {"create": False, "instance": {"replicas": 0}}}
     result = render(write(tmp_path, body), *API)
     assert result.returncode == 0, result.stderr
-    assert "kind: MariaDB" not in result.stdout
+    assert "kind: Cluster" not in result.stdout
 
 
 # --- 550: the grace period, the preStop sleep and maxSkew ------------------------
@@ -624,3 +642,36 @@ def test_the_grace_period_pre_stop_sleep_and_skew_render_through_int64(site):
     renders = re.findall(any_render, DEPLOYMENT.read_text(), re.M)
     assert len(renders) == 1, f"{site}: expected one render line in deployment.yaml, found {renders!r}"
     assert re.fullmatch(cast, renders[0]), f"{site}: {renders[0].strip()!r} is not cast through int64"
+
+
+# --- the Cluster name must not be the chart's ServiceAccount name -------------
+# CloudNativePG adopts an existing ServiceAccount named after the Cluster, and its
+# pods do not set automount themselves, so the chart's own ServiceAccount (token
+# off) starves the instance manager and the Cluster never bootstraps.
+
+
+def test_the_shipped_defaults_name_a_cluster_that_is_not_the_chart_name(tmp_path):
+    result = render(write(tmp_path, {}), *CNPG, "--set", "database.create=true")
+    assert result.returncode == 0, result.stderr
+    docs = [d for d in yaml.safe_load_all(result.stdout) if d]
+    clusters = [d["metadata"]["name"] for d in docs if d["kind"] == "Cluster"]
+    accounts = [d["metadata"]["name"] for d in docs if d["kind"] == "ServiceAccount"]
+    assert clusters == ["wiki-db-pg"]
+    assert accounts == ["wiki-db"]
+    values = yaml.safe_load((CHART / "values.yaml").read_text())["database"]
+    assert values["host"] == "wiki-db-pg-rw"
+    assert values["passwordSecret"] == "wiki-db-pg-app"
+
+
+def test_create_true_with_a_cluster_named_after_the_chart_is_refused(tmp_path):
+    body = {"database": {"host": "wiki-db-rw", "create": True, "passwordSecret": "wiki-db-app"}}
+    result = render(write(tmp_path, body), *CNPG)
+    assert result.returncode != 0, "rendered a Cluster named like the chart's ServiceAccount"
+    assert "ServiceAccount" in result.stderr, result.stderr
+    assert "wiki-db-pg-rw" in result.stderr, result.stderr  # names the fix
+
+
+def test_create_false_with_the_old_host_still_renders(tmp_path):
+    body = {"database": {"host": "wiki-db-rw", "create": False}}
+    result = render(write(tmp_path, body))
+    assert result.returncode == 0, result.stderr

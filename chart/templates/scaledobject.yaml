@@ -67,7 +67,7 @@ spec:
         # limit (D58); scaling past it moves the queue, it does not shorten it".
         # A call that timed out waiting on the connection pool is therefore
         # exactly a call this numerator must not count — counting it would add
-        # replicas that queue against the same MariaDB.
+        # replicas that queue against the same PostgreSQL.
         query: >-
           sum(rate(yadgar_calls_total{service="{{ .Chart.Name }}", outcome="OK"}[2m]))
           / clamp_min(count(up{app="{{ .Chart.Name }}"}), 1)

@@ -2,7 +2,7 @@
 //! `wiki-db` is asked to stop both end in a drain and exit code 0.
 //!
 //! COPIED FROM `yadgarhq/project-db`'s own `tests/exit_chain.rs` (its C-DB1
-//! unit, #54), not from `yadgarhq/wiki`'s: `project-db` is the sibling `-db`
+//! unit, #54), not from `yadgarhq/task`'s: `project-db` is the sibling `-db`
 //! twin whose `rotate::watch_set` is the SAME shape this repository's is
 //! (listener TLS, the database credential, `database.sslCaSecret`'s
 //! authority, and the mounted schedule document — see `src/rotate.rs`), and
@@ -11,8 +11,8 @@
 //!
 //! **IN-FLIGHT CANARY.** This file does not see an in-flight call finishing.
 //! The one binary test that holds a call across SIGTERM and asserts the caller
-//! gets its answer is `yadgarhq/wiki`'s `sigterm_lets_an_in_flight_call_finish`
-//! (wiki#87, merged; yaadgaar #318). It is the single canary, and it is not
+//! gets its answer is `yadgarhq/task`'s `sigterm_lets_an_in_flight_call_finish`
+//! (task#87, merged; yaadgaar #318). It is the single canary, and it is not
 //! copied here.
 //!
 //! The library tests prove the parts — `yadgar-lifecycle` that a signal
@@ -40,7 +40,7 @@
 //! design and `Drain::Finished(Err)` exits 1 either way, so nothing about
 //! the drain's own outcome moves the code this file asserts.
 //!
-//! **A REAL ENGINE IS NEEDED**, unlike `wiki`'s own copy of this file: D7's
+//! **A REAL ENGINE IS NEEDED**, unlike `yadgarhq/task`'s own copy of this file: D7's
 //! capability probe and the migration both run before `main` ever listens,
 //! so `wait_until_listening` only returns once both have succeeded against
 //! [`support::dsn`]'s engine — the same one every other integration test in
@@ -61,7 +61,7 @@ use yadgar_lifecycle::DRAIN_BUDGET;
 /// shared name would race two cases against one schema (same argument
 /// `World::fresh` makes).
 async fn cleartext_env(unique: &str, root: &std::path::Path) -> Vec<(String, String)> {
-    let db_name = format!("yadgar_wiki_db_exit_chain_{unique}");
+    let db_name = format!("wiki_db_exit_chain_{unique}");
     fresh_boot_database(&db_name).await;
     support::boot_cleartext_env(&db_name, &root.join("db-password"))
 }
@@ -149,11 +149,11 @@ async fn a_rewritten_shared_document_drains_and_exits_zero() {
 /// OWN (yaadgaar #313).
 ///
 /// tonic binds inside the spawned serving task, so a port already in use ends
-/// that wiki with an error before anything asks it to stop. `drain_within`
+/// that task with an error before anything asks it to stop. `drain_within`
 /// used to await only the stop request, so the error stayed unread and the
 /// process idled serving nothing until SIGTERM. A kubelet sees a Running pod
 /// whose port answers nothing. Now `drain_within` returns `Finished(Err)` the
-/// moment the wiki ends, and `main` exits 1 naming `LISTEN=<addr>` and the OS
+/// moment the task ends, and `main` exits 1 naming `LISTEN=<addr>` and the OS
 /// reason.
 ///
 /// THE TEST SENDS NO SIGNAL. Sending SIGTERM was the only way to end the process

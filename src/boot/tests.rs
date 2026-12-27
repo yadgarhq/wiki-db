@@ -1,7 +1,7 @@
 use super::*;
 use std::path::Path;
 use std::time::Duration;
-use yadgar_store::pool::MySqlSslMode;
+use yadgar_store::pool::pg::PgSslMode;
 
 /// An environment stating only what a test cares about.
 fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
@@ -15,22 +15,19 @@ fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String
 
 /// EVERY KNOB `pool_config` REQUIRES, WITH THE VALUE THE CHART WOULD RENDER.
 ///
-/// There is no such thing as a partial environment for this function any
-/// more, which is the whole of ADR-0569 restated as a fixture: a test that
-/// used to pass `&[]` was asserting the defaults, and the defaults are gone.
+/// There is no such thing as a partial environment for this function, which is
+/// the whole of ADR-0569 restated as a fixture.
 ///
 /// THE VALUES ARE SENTINELS, not plausible ones. Nothing in this module, in
-/// `store`, or in sqlx would arrive at `engine.example.invalid`, port 13306
-/// or `verify-identity` on its own — so a field carrying one of these got it
-/// from the lookup rather than from a fallback somebody left behind. The
-/// former defaults (`127.0.0.1`, `3306`, `wiki`, `8`, `2`, `151`,
-/// `required`) are deliberately absent from this list: a fixture repeating
-/// them could not tell a read from a leftover default. The four C-DB2
-/// entries follow the same rule against `chart/values.yaml`'s shipped `5`,
-/// `25`, `600` and `1800`.
+/// `store`, or in sqlx would arrive at `engine.example.invalid`, port 15432
+/// or `verify-full` on its own — so a field carrying one of these got it from
+/// the lookup rather than from a fallback somebody left behind. The chart's
+/// shipped values (`5432`, `wiki`, `3`, `100`, `require`) are deliberately
+/// absent from this list: a fixture repeating them could not tell a read from
+/// a leftover default.
 const RENDERED: [(&str, &str); 12] = [
     ("DB_HOST", "engine.example.invalid"),
-    ("DB_PORT", "13306"),
+    ("DB_PORT", "15432"),
     ("DB_NAME", "wiki_fixture"),
     ("DB_USER", "wiki_fixture_user"),
     ("DB_MAX_CONNECTIONS", "4"),
@@ -40,7 +37,7 @@ const RENDERED: [(&str, &str); 12] = [
     ("DB_ACQUIRE_TIMEOUT_SECONDS", "11"),
     ("DB_IDLE_TIMEOUT_SECONDS", "733"),
     ("DB_MAX_LIFETIME_SECONDS", "2100"),
-    ("DB_SSL_MODE", "verify-identity"),
+    ("DB_SSL_MODE", "verify-full"),
 ];
 
 /// The rendered environment, with `overrides` winning over it.
@@ -67,133 +64,84 @@ fn env_without(omitted: &str) -> impl Fn(&str) -> Option<String> + '_ {
     }
 }
 
-/// `verify_identity` throughout, and never `required`.
-///
-/// `required` is what this module defaults to and what the old boolean
-/// selected, so an implementation that ignored the configuration entirely
-/// would pass a test fixed on it. `verify_identity` is a mode neither this
-/// code nor sqlx would ever arrive at on its own.
-fn config_with(mode: MySqlSslMode) -> PoolConfig {
-    PoolConfig {
+/// `verify-full` throughout, and never `require`: `require` is what the chart
+/// ships, so an implementation that ignored the configuration would pass a test
+/// fixed on it.
+fn config_with(mode: PgSslMode) -> PgPoolConfig {
+    PgPoolConfig {
         host: "engine.example.invalid".to_string(),
-        port: 13306,
+        port: 15432,
         database: "wiki_fixture".to_string(),
         username: "wiki_fixture_user".to_string(),
         max_connections: 4,
         replicas: 2,
-        engine_max_connections: 151,
+        engine_max_connections: 100,
         operator_reserve: 5,
-        acquire_timeout: Duration::from_secs(25),
+        acquire_timeout: Duration::from_secs(12),
         idle_timeout: Duration::from_secs(600),
         max_lifetime: Duration::from_secs(1800),
         ssl_mode: mode,
-        ssl_ca: None,
+        ssl_root_cert: None,
     }
 }
 
 #[test]
 fn the_probe_connects_with_the_configured_mode_not_a_mode_of_its_own() {
-    let config = config_with(MySqlSslMode::VerifyIdentity);
+    let config = config_with(PgSslMode::VerifyFull);
     let options =
         probe_connect_options(&config, &Secret::new("fixture".to_string())).expect("options");
 
-    // The whole defect was a probe that described its connection itself. Had
-    // it kept doing so — hardcoding Required, or falling back to sqlx's
-    // Preferred — this is the assertion that would not hold.
+    // A check that described its connection itself — hardcoding `require`,
+    // or falling back to sqlx's `prefer` — is the defect this pins.
     assert!(
-        matches!(options.get_ssl_mode(), MySqlSslMode::VerifyIdentity),
-        "the probe did not take the configured ssl-mode"
+        matches!(options.get_ssl_mode(), PgSslMode::VerifyFull),
+        "the engine check did not take the configured sslmode"
     );
 
-    // The rest of the connection comes from the same place, so a probe
-    // pointed at a different host or database would be caught here too.
     // NO DSN in any message: an assert that interpolates one puts a username
     // into CI output.
     assert_eq!(options.get_host(), "engine.example.invalid");
-    assert_eq!(options.get_port(), 13306);
+    assert_eq!(options.get_port(), 15432);
     assert_eq!(options.get_username(), "wiki_fixture_user");
     assert_eq!(options.get_database(), Some("wiki_fixture"));
 }
 
 #[test]
-fn a_set_but_obsolete_db_require_tls_refuses_the_boot() {
-    // `true` deliberately: the value an operator sets to ASK for TLS. Under
-    // the old expression it was the one spelling that worked, so it is the
-    // value most likely to be sitting in a deployment right now — and the
-    // one whose silent removal changes nothing visible while removing the
-    // guarantee the operator wrote down.
-    let err = pool_config(env_with(&[("DB_REQUIRE_TLS", "true")]))
-        .expect_err("a set DB_REQUIRE_TLS must refuse the boot");
-
-    assert!(matches!(err, BootError::ObsoleteRequireTls));
-    let message = err.to_string();
-    assert!(message.contains("DB_SSL_MODE"), "{message}");
-}
-
-#[test]
-fn the_obsolete_key_is_refused_before_any_other_value_is_parsed() {
-    // The refusal must win against a second, unrelated fault. Otherwise the
-    // operator fixes the port, boots, and never learns the key is inert.
-    let err = pool_config(env_with(&[
-        ("DB_REQUIRE_TLS", "true"),
-        ("DB_PORT", "not-a-port"),
-    ]))
-    .expect_err("must refuse");
-
-    assert!(matches!(err, BootError::ObsoleteRequireTls), "{err}");
-}
-
-#[test]
 fn certificate_verification_is_reachable_from_the_environment() {
-    // The reason the boolean had to go: no value of DB_REQUIRE_TLS could
-    // ask the engine to prove who it is. The hyphen spelling is the one a
-    // chart writes; sqlx writes the underscore.
-    let config = pool_config(env_with(&[("DB_SSL_MODE", "verify-identity")])).expect("config");
-    assert!(matches!(config.ssl_mode, MySqlSslMode::VerifyIdentity));
+    let config = pool_config(env_with(&[("DB_SSL_MODE", "verify-full")])).expect("config");
+    assert!(matches!(config.ssl_mode, PgSslMode::VerifyFull));
 
-    // THE PARSE IS STILL THE WHOLE OF WHAT THIS ASSERTS FOR `verify_ca`,
-    // and that is deliberate rather than left over. `store` now refuses the
-    // mode when a connection is built, not when a value is read — so a
-    // configuration carrying it is still assembled without complaint, and
-    // rewriting this into a refusal would assert something `pool_config`
-    // does not do. The refusal has its own test below.
-    let config = pool_config(env_with(&[("DB_SSL_MODE", "VERIFY_CA")])).expect("config");
-    assert!(matches!(config.ssl_mode, MySqlSslMode::VerifyCa));
+    // The underscore spelling an operator may write parses to the same mode.
+    let config = pool_config(env_with(&[("DB_SSL_MODE", "VERIFY_FULL")])).expect("config");
+    assert!(matches!(config.ssl_mode, PgSslMode::VerifyFull));
+
+    // `verify-ca` still PARSES: `store` refuses it when a connection is built,
+    // not when a value is read. The refusal has its own test below.
+    let config = pool_config(env_with(&[("DB_SSL_MODE", "verify-ca")])).expect("config");
+    assert!(matches!(config.ssl_mode, PgSslMode::VerifyCa));
 }
 
 #[test]
 fn verify_ca_is_refused_when_the_connection_options_are_built() {
-    // `verify_ca` NAMES A CHECK NOTHING PERFORMS, which is why `store`
-    // refuses it outright rather than documenting it. Measured in sqlx 0.9:
-    // `sqlx-core`'s `net/tls/tls_rustls.rs` seeds the trust store with the
-    // public web roots BEFORE appending the configured `ssl_ca`, so naming
-    // an authority WIDENS trust and never restricts it; `sqlx-mysql`'s
-    // `connection/tls.rs` then routes every mode but `VerifyIdentity`
-    // through `NoHostnameTlsVerifier`, which maps a name mismatch to a
-    // verified assertion. The pair accepts ANY publicly-trusted certificate
-    // for ANY name, with a CA file or without one.
-    //
-    // THE PROBE IS THE CALLER THIS PINS, and that is the point. The probe
-    // opens its own connection before the pool exists, so a refusal that
-    // lived only in `connect` would let the probe connect first — under the
-    // very verifier being refused. `store` puts the check where both callers
-    // meet, and this asserts the probe inherits it rather than routing
-    // around it.
-    let config = config_with(MySqlSslMode::VerifyCa);
+    // `verify-ca` NAMES A CHECK NOTHING PERFORMS: sqlx skips the hostname
+    // check for every mode but `verify-full`, over a trust store seeded with
+    // the public web roots. The engine check is the caller this pins: it
+    // connects before the pool exists, so a refusal that lived only in the
+    // pool's `connect` would let it connect first.
+    let config = config_with(PgSslMode::VerifyCa);
     let err = probe_connect_options(&config, &Secret::new("fixture".to_string()))
-        .expect_err("verify_ca must be refused before any connection is opened");
+        .expect_err("verify-ca must be refused before any connection is opened");
 
     assert!(
-        matches!(err, BootError::Pool(PoolError::SslModeCannotVerify { .. })),
+        matches!(
+            err,
+            BootError::PgPool(PgPoolError::SslModeCannotVerify { .. })
+        ),
         "{err}"
     );
-
-    // An operator reads this in a crash loop, so it has to name the mode
-    // that WORKS. A refusal that only says no leaves them guessing between
-    // three remaining values, two of which verify nothing either.
     let message = err.to_string();
     assert!(
-        message.contains("verify_identity"),
+        message.contains("verify-full"),
         "the refusal must name the mode that does bind the engine's identity: {message}"
     );
 }
@@ -204,15 +152,10 @@ const SENTINEL_CA: &str = "/etc/yadgar/pangolin-7c21/engine-authority.pem";
 
 #[test]
 fn the_configured_certificate_authority_reaches_the_pool() {
-    // A MODE IS NOT THE CAPABILITY, and the test above pins only the mode.
-    // `verify_ca` and `verify_identity` check a CHAIN, and until this key
-    // existed no value named the authority to check it against — so sqlx
-    // fell back to the public web roots, which sign no operator-issued
-    // engine certificate.
     let config = pool_config(env_with(&[("DB_SSL_CA_FILE", SENTINEL_CA)])).expect("config");
 
     assert_eq!(
-        config.ssl_ca.as_deref(),
+        config.ssl_root_cert.as_deref(),
         Some(Path::new(SENTINEL_CA)),
         "the configured authority did not reach the pool configuration"
     );
@@ -220,21 +163,19 @@ fn the_configured_certificate_authority_reaches_the_pool() {
 
 #[test]
 fn an_unset_or_empty_authority_is_no_authority_rather_than_an_empty_path() {
-    // UNSET is the shipped deployment and must stay `None`: `Some` here
-    // would name a file sqlx then fails to open, and a default CA path is a
-    // policy this module has no business inventing — an Azure MySQL engine
-    // whose authority IS a public root legitimately configures none.
-    assert_eq!(pool_config(env_with(&[])).expect("config").ssl_ca, None);
+    // UNSET is the shipped deployment and must stay `None`.
+    assert_eq!(
+        pool_config(env_with(&[])).expect("config").ssl_root_cert,
+        None
+    );
 
-    // EMPTY is the same statement written by a chart. Helm renders an unset
-    // value as "", so a naive read turns "no authority" into `PathBuf::new()`
-    // — a path sqlx opens and cannot, failing the boot of every deployment
-    // that never asked for verification at all.
+    // EMPTY is the same statement written by a chart: Helm renders an unset
+    // value as "".
     for value in ["", " ", "\t", "\n"] {
         assert_eq!(
             pool_config(env_with(&[("DB_SSL_CA_FILE", value)]))
                 .expect("config")
-                .ssl_ca,
+                .ssl_root_cert,
             None,
             "{value:?} must mean no authority, not an unopenable path"
         );
@@ -243,18 +184,16 @@ fn an_unset_or_empty_authority_is_no_authority_rather_than_an_empty_path() {
 
 #[test]
 fn an_unrecognised_ssl_mode_refuses_the_boot_rather_than_falling_back() {
-    // `yes` is not arbitrary. Under the boolean expression this replaces —
-    // DB_REQUIRE_TLS read with a compiled-in `"true"` behind it and compared
-    // against `"true"` — it evaluated FALSE and selected an unencrypted
-    // connection, silently. Failing open on a transport question is the class
-    // of bug, not one spelling of it.
-    let err = pool_config(env_with(&[("DB_SSL_MODE", "yes")]))
-        .expect_err("an unrecognised mode must refuse the boot");
-
-    assert!(
-        matches!(err, BootError::Pool(PoolError::UnknownSslMode { .. })),
-        "{err}"
-    );
+    // `required` is MariaDB's spelling, which tag-db's chart ships. A chart
+    // copied without translating it must refuse, not fall back.
+    for value in ["yes", "required", "verify_identity"] {
+        let err = pool_config(env_with(&[("DB_SSL_MODE", value)]))
+            .expect_err("an unrecognised mode must refuse the boot");
+        assert!(
+            matches!(err, BootError::PgPool(PgPoolError::UnknownSslMode { .. })),
+            "{value}: {err}"
+        );
+    }
 }
 
 /// SENTINELS for the listener's configuration: nothing in this module could
@@ -395,7 +334,7 @@ fn the_certificate_and_the_key_both_arrive() {
 #[test]
 fn the_engines_transport_does_not_configure_the_listener() {
     let vars = [
-        ("DB_SSL_MODE", "verify-identity"),
+        ("DB_SSL_MODE", "verify-full"),
         // THE LISTENER'S OWN KEYS, EXPLICITLY OFF — both required (ADR-0845,
         // ADR-0854), and set here so the case below tests only what it claims
         // to: that the BARE, unprefixed keys next to them are not read as
@@ -412,7 +351,7 @@ fn the_engines_transport_does_not_configure_the_listener() {
 /// THE PROPERTY THAT USED TO BE CALLED "the default encrypts", now that
 /// there is no default to name.
 ///
-/// What it guarded was never the value `required` — it was that an
+/// What it guarded was never the value `require` — it was that an
 /// unconfigured deployment could not silently arrive at `Preferred`, which
 /// sqlx documents as falling back to an unencrypted connection. That
 /// guarantee is STRUCTURAL now rather than a value: an environment naming no
@@ -431,8 +370,8 @@ fn an_unset_ssl_mode_refuses_the_boot_rather_than_encrypting_by_default() {
 
     // And the mode still travels when it IS named, so the refusal above is
     // not simply this function having stopped reading the variable.
-    let config = pool_config(env_with(&[("DB_SSL_MODE", "required")])).expect("config");
-    assert!(matches!(config.ssl_mode, MySqlSslMode::Required), "{err}");
+    let config = pool_config(env_with(&[("DB_SSL_MODE", "require")])).expect("config");
+    assert!(matches!(config.ssl_mode, PgSslMode::Require), "{err}");
 }
 
 /// EVERY KNOB IS PROVED REQUIRED, ONE AT A TIME.
@@ -458,6 +397,28 @@ fn every_rendered_knob_is_required_and_the_refusal_names_it() {
         assert!(
             message.contains(key),
             "the refusal must name the knob it wants; {key} produced: {message}"
+        );
+    }
+}
+
+/// W2 criterion (plan, W2): `DB_HOST`, `DB_NAME` or `DB_USER` unset refuses
+/// the boot naming the variable AND its chart key, read with
+/// `env_required_named` (ADR-0569). The chart keys are LITERALS here, so a
+/// call site that passed another key's constant is caught.
+#[test]
+fn an_unset_db_host_name_or_user_names_the_variable_and_its_chart_key() {
+    for (key, chart_key) in [
+        ("DB_HOST", "database.host"),
+        ("DB_NAME", "database.name"),
+        ("DB_USER", "database.user"),
+    ] {
+        let err = pool_config(env_without(key)).expect_err("an unset knob must refuse the boot");
+        let message = err.to_string();
+        assert!(matches!(err, BootError::MissingKnob(_)), "{key}: {message}");
+        assert!(message.contains(key), "{key}: {message}");
+        assert!(
+            message.contains(&format!("Set the chart value {chart_key}.")),
+            "{key} must name {chart_key}: {message}"
         );
     }
 }
@@ -586,7 +547,7 @@ fn every_rendered_value_reaches_the_pool_configuration_verbatim() {
     let config = pool_config(env_with(&[])).expect("config");
 
     assert_eq!(config.host, "engine.example.invalid");
-    assert_eq!(config.port, 13306);
+    assert_eq!(config.port, 15432);
     assert_eq!(config.database, "wiki_fixture");
     assert_eq!(config.username, "wiki_fixture_user");
     assert_eq!(config.max_connections, 4);
@@ -596,7 +557,7 @@ fn every_rendered_value_reaches_the_pool_configuration_verbatim() {
     assert_eq!(config.acquire_timeout, Duration::from_secs(11));
     assert_eq!(config.idle_timeout, Duration::from_secs(733));
     assert_eq!(config.max_lifetime, Duration::from_secs(2100));
-    assert!(matches!(config.ssl_mode, MySqlSslMode::VerifyIdentity));
+    assert!(matches!(config.ssl_mode, PgSslMode::VerifyFull));
 }
 
 /// The message is the ONLY thing the lift to `yadgar-lifecycle` changed, so

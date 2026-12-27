@@ -1,0 +1,477 @@
+//! The schema: migrations 1 to 3 (W2 of `plans/the-wiki-module.md`, Design
+//! "Schema" items 1-3), and the constraints PostgreSQL enforces itself (D82: a
+//! contract binds where it is enforced).
+//!
+//! Every insert here goes straight to the table. W2 has no RPC that writes a
+//! row, and the point is what the ENGINE refuses, whoever the writer is.
+
+mod support;
+
+use sqlx::PgPool;
+use support::World;
+
+/// PostgreSQL's SQLSTATEs for the ways a row is refused here.
+///
+/// `23514` is `check_violation`. `22001` is `string_data_right_truncation`: a
+/// value wider than its `VARCHAR` is refused, never cut. `23505` is
+/// `unique_violation`.
+const CHECK_FAILED: &str = "23514";
+const TOO_LONG: &str = "22001";
+const DUPLICATE: &str = "23505";
+
+fn code(err: &sqlx::Error) -> String {
+    err.as_database_error()
+        .and_then(|e| e.code())
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|| panic!("not a PostgreSQL refusal: {err}"))
+}
+
+/// One column as `information_schema.columns` reports it.
+#[derive(Debug, PartialEq)]
+struct Column {
+    data_type: String,
+    nullable: bool,
+    default: Option<String>,
+    max_length: Option<i32>,
+    collation: Option<String>,
+}
+
+async fn column(pool: &PgPool, table: &str, name: &str) -> Column {
+    let (data_type, nullable, default, max_length, collation): (
+        String,
+        String,
+        Option<String>,
+        Option<i32>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT data_type::text, is_nullable::text, column_default::text, \
+         character_maximum_length::int, collation_name::text \
+         FROM information_schema.columns \
+         WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2",
+    )
+    .bind(table)
+    .bind(name)
+    .fetch_one(pool)
+    .await
+    .unwrap_or_else(|e| panic!("{table}.{name} is not a column: {e}"));
+    Column {
+        data_type,
+        nullable: nullable == "YES",
+        default,
+        max_length,
+        collation,
+    }
+}
+
+/// The columns of index `index`, in key order, read from the catalogue rather
+/// than matched in `pg_indexes.indexdef` text.
+async fn index_columns(pool: &PgPool, index: &str) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT a.attname::text FROM pg_index i \
+         JOIN pg_class c ON c.oid = i.indexrelid \
+         JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, n) ON true \
+         JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
+         WHERE c.relname = $1 ORDER BY k.n",
+    )
+    .bind(index)
+    .fetch_all(pool)
+    .await
+    .expect("index columns")
+}
+
+/// One index on a table: its name, whether it is unique, whether it is the
+/// primary key, and its columns in key order.
+#[derive(Debug)]
+struct Index {
+    unique: bool,
+    primary: bool,
+    columns: Vec<String>,
+}
+
+/// Every index on `table`, from `pg_indexes` (W2 criterion 3 names it), with
+/// the flags and the column order read from `pg_index`.
+async fn indexes(pool: &PgPool, table: &str) -> Vec<Index> {
+    let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT x.indexname::text, i.indisunique, i.indisprimary FROM pg_indexes x \
+         JOIN pg_class c ON c.relname = x.indexname \
+         JOIN pg_index i ON i.indexrelid = c.oid \
+         WHERE x.schemaname = current_schema() AND x.tablename = $1 ORDER BY x.indexname",
+    )
+    .bind(table)
+    .fetch_all(pool)
+    .await
+    .expect("indexes");
+    let mut out = Vec::new();
+    for (name, unique, primary) in rows {
+        let columns = index_columns(pool, &name).await;
+        out.push(Index {
+            unique,
+            primary,
+            columns,
+        });
+    }
+    out
+}
+
+async fn insert_page(pool: &PgPool, id: &str, name: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO wiki_page (id, version, project_id, owner_user_id, visibility, created_by, \
+         updated_by, created_at, updated_at, name, title, content, content_bytes) \
+         VALUES ($1, 1, 'p', 'u', 1, 'u', 'u', now(), now(), $2, 't', 'c', 1)",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
+async fn insert_claim(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO wiki_write (project_id, user_id, idem_key, rpc, response) \
+         VALUES ('p', 'u', $1, 'CreateWikiPage', ''::bytea)",
+    )
+    .bind(key)
+    .execute(pool)
+    .await
+    .map(|_| ())
+}
+
+/// W2 criterion 1: migrations apply on an empty database and the three tables
+/// exist.
+#[tokio::test]
+async fn an_empty_database_boots_to_migration_3_with_the_three_tables() {
+    let w = World::fresh("wiki_db_migration_boot").await;
+    assert_eq!(w.applied, 3, "migrations 1-3 apply, and no other");
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables \
+         WHERE table_schema = current_schema() \
+         AND table_name IN ('wiki_page', 'wiki_page_version', 'wiki_write') \
+         ORDER BY table_name",
+    )
+    .fetch_all(&w.pool)
+    .await
+    .expect("tables");
+    assert_eq!(tables, ["wiki_page", "wiki_page_version", "wiki_write"]);
+}
+
+/// W2 criterion 2, column by column.
+#[tokio::test]
+async fn the_page_and_version_columns_have_the_plans_types() {
+    let w = World::fresh("wiki_db_migration_columns").await;
+    let p = &w.pool;
+
+    for table in ["wiki_page", "wiki_page_version"] {
+        let content = column(p, table, "content").await;
+        assert_eq!(content.data_type, "text", "{table}.content");
+        assert!(!content.nullable, "{table}.content");
+
+        let bytes = column(p, table, "content_bytes").await;
+        assert_eq!(bytes.data_type, "integer", "{table}.content_bytes");
+        assert!(!bytes.nullable, "{table}.content_bytes must be non-null");
+    }
+
+    let name = column(p, "wiki_page", "name").await;
+    assert_eq!(name.data_type, "character varying");
+    assert_eq!(name.max_length, Some(255));
+    assert_eq!(name.collation.as_deref(), Some("C"), "byte-for-byte names");
+    assert!(!name.nullable);
+    assert_eq!(name.default.as_deref(), Some("''::character varying"));
+
+    let title = column(p, "wiki_page", "title").await;
+    assert_eq!(title.data_type, "character varying");
+    assert_eq!(title.max_length, Some(256));
+    assert!(!title.nullable);
+
+    let deleted = column(p, "wiki_page", "deleted_at").await;
+    assert_eq!(deleted.data_type, "timestamp with time zone");
+    assert!(deleted.nullable, "deleted_at must be nullable");
+
+    for name in ["tags", "links"] {
+        let c = column(p, "wiki_page", name).await;
+        assert_eq!(c.data_type, "jsonb", "{name}");
+        assert_eq!(c.default.as_deref(), Some("'[]'::jsonb"), "{name}");
+    }
+    assert_eq!(
+        column(p, "wiki_page", "visibility").await.data_type,
+        "smallint"
+    );
+    assert_eq!(column(p, "wiki_page", "version").await.data_type, "bigint");
+
+    let page_id = column(p, "wiki_page_version", "page_id").await;
+    assert_eq!(page_id.data_type, "character varying");
+    assert_eq!(page_id.max_length, Some(96));
+    assert_eq!(page_id.collation.as_deref(), Some("C"));
+    assert_eq!(
+        column(p, "wiki_page_version", "version").await.data_type,
+        "bigint"
+    );
+}
+
+/// W2 criterion 3: the D42 name index is non-unique on (project_id, name, id),
+/// in that order (ADR-1670: "W2 asserts the three-column index."), and the
+/// version table's primary key is (page_id, version).
+#[tokio::test]
+async fn the_name_index_and_the_version_key_are_the_plans() {
+    let w = World::fresh("wiki_db_migration_indexes").await;
+    let page = indexes(&w.pool, "wiki_page").await;
+    let name_index: Vec<_> = page
+        .iter()
+        .filter(|i| i.columns == ["project_id", "name", "id"])
+        .collect();
+    assert_eq!(name_index.len(), 1, "{page:?}");
+    assert!(!name_index[0].unique, "the name index must not be unique");
+
+    let keyset: Vec<_> = page
+        .iter()
+        .filter(|i| i.columns == ["project_id", "id"])
+        .collect();
+    assert_eq!(
+        keyset.len(),
+        1,
+        "the keyset index (project_id, id): {page:?}"
+    );
+
+    let primary: Vec<_> = page.iter().filter(|i| i.primary).collect();
+    assert_eq!(primary.len(), 1, "{page:?}");
+    assert_eq!(primary[0].columns, ["id"]);
+
+    let version = indexes(&w.pool, "wiki_page_version").await;
+    let primary: Vec<_> = version.iter().filter(|i| i.primary).collect();
+    assert_eq!(primary.len(), 1, "{version:?}");
+    assert_eq!(primary[0].columns, ["page_id", "version"]);
+}
+
+/// The name index is not unique: two pages in one project may share a name
+/// (D42), and a name matches byte for byte (ADR-1670, ADR-1808).
+#[tokio::test]
+async fn two_pages_may_share_a_name_and_names_compare_by_byte() {
+    let w = World::fresh("wiki_db_migration_names").await;
+    for (id, name) in [
+        ("yadgar:wiki:1", "deploy-notes"),
+        ("yadgar:wiki:2", "deploy-notes"),
+        ("yadgar:wiki:3", "deploy_notes"),
+        ("yadgar:wiki:4", "Deploy-notes"),
+        ("yadgar:wiki:5", "deploy-notes "),
+    ] {
+        insert_page(&w.pool, id, name)
+            .await
+            .unwrap_or_else(|e| panic!("{id} {name:?}: {e}"));
+    }
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM wiki_page WHERE name = 'deploy-notes'")
+        .fetch_one(&w.pool)
+        .await
+        .expect("count");
+    assert_eq!(n, 2);
+}
+
+/// W2 criterion 4: no foreign key on the version table (Design, Schema 2).
+#[tokio::test]
+async fn the_version_table_has_no_foreign_key() {
+    let w = World::fresh("wiki_db_migration_no_fk").await;
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.table_constraints \
+         WHERE table_schema = current_schema() AND table_name = 'wiki_page_version' \
+         AND constraint_type = 'FOREIGN KEY'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .expect("constraints");
+    assert_eq!(n, 0);
+    // And a version row with no page row is stored: nothing checks it.
+    sqlx::query(
+        "INSERT INTO wiki_page_version (page_id, version, name, title, content, content_bytes, \
+         category, tags, links, updated_by, created_at) \
+         VALUES ('yadgar:wiki:orphan', 1, '', 't', 'c', 1, '', '[]', '[]', 'u', now())",
+    )
+    .execute(&w.pool)
+    .await
+    .expect("no foreign key refuses an orphan version row");
+}
+
+/// W2 criterion 5, the columns and the key of the claim table, in the shape
+/// `yadgar-store`'s PostgreSQL claim unit (`idem::pg`) reads and writes.
+#[tokio::test]
+async fn the_wiki_write_columns_and_key_are_the_claim_units() {
+    let w = World::fresh("wiki_db_migration_write_columns").await;
+    let p = &w.pool;
+
+    let key = column(p, "wiki_write", "idem_key").await;
+    assert_eq!(key.data_type, "character varying");
+    assert_eq!(key.max_length, Some(255));
+
+    let rpc = column(p, "wiki_write", "rpc").await;
+    assert_eq!(rpc.data_type, "character varying");
+    assert_eq!(rpc.max_length, Some(32));
+    assert!(!rpc.nullable);
+
+    for name in ["request_fingerprint", "caller_fingerprint"] {
+        let c = column(p, "wiki_write", name).await;
+        assert_eq!(c.data_type, "bytea", "{name}");
+        assert!(c.nullable, "{name} must be nullable");
+    }
+
+    let response = column(p, "wiki_write", "response").await;
+    assert_eq!(response.data_type, "bytea");
+    assert!(
+        !response.nullable,
+        "idem::pg inserts ''::bytea, then records"
+    );
+
+    let created = column(p, "wiki_write", "created_at").await;
+    assert!(!created.nullable, "created_at feeds W11's claim sweep");
+
+    let write = indexes(p, "wiki_write").await;
+    let pk: Vec<_> = write.iter().filter(|i| i.primary).collect();
+    assert_eq!(pk.len(), 1, "{write:?}");
+    assert_eq!(pk[0].columns, ["project_id", "user_id", "idem_key"]);
+}
+
+#[tokio::test]
+async fn an_idem_key_of_255_characters_is_stored_and_256_is_refused() {
+    let w = World::fresh("wiki_db_migration_idem_key").await;
+    insert_claim(&w.pool, &"k".repeat(255))
+        .await
+        .expect("255 characters is the limit, inclusive");
+    let err = insert_claim(&w.pool, &"k".repeat(256))
+        .await
+        .expect_err("256 characters must be refused");
+    assert_eq!(code(&err), TOO_LONG, "{err}");
+}
+
+/// A fingerprint is a SHA-256: exactly 32 bytes when it is set. W2 criterion
+/// 5 names the 31-byte `caller_fingerprint`; `request_fingerprint` has the
+/// same `CHECK`.
+#[tokio::test]
+async fn a_fingerprint_that_is_not_32_bytes_is_refused() {
+    let w = World::fresh("wiki_db_migration_fingerprint").await;
+    for column in ["caller_fingerprint", "request_fingerprint"] {
+        // AUDIT: `column` is one of two literals above.
+        let sql = format!(
+            "INSERT INTO wiki_write (project_id, user_id, idem_key, rpc, response, {column}) \
+             VALUES ('p', 'u', $1, 'UpdateWikiPage', ''::bytea, $2)"
+        );
+        for bad in [31, 33] {
+            let err = sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+                .bind(format!("bad-{bad}-{column}"))
+                .bind(vec![0u8; bad])
+                .execute(&w.pool)
+                .await
+                .expect_err("only 32 bytes is stored");
+            assert_eq!(code(&err), CHECK_FAILED, "{column} {bad}: {err}");
+        }
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(format!("exact-{column}"))
+            .bind(vec![0u8; 32])
+            .execute(&w.pool)
+            .await
+            .unwrap_or_else(|e| panic!("{column}: 32 bytes must be stored: {e}"));
+    }
+}
+
+/// ADR-1808: a key compares byte for byte. A trailing space and a case
+/// variant are two claims, never one.
+#[tokio::test]
+async fn claim_keys_differing_by_a_trailing_space_or_case_are_distinct() {
+    let w = World::fresh("wiki_db_migration_claim_exact").await;
+    for key in ["k9", "k9 ", "K9"] {
+        insert_claim(&w.pool, key)
+            .await
+            .unwrap_or_else(|e| panic!("{key:?} is its own claim: {e}"));
+    }
+    let err = insert_claim(&w.pool, "k9")
+        .await
+        .expect_err("the same key twice is one claim");
+    assert_eq!(code(&err), DUPLICATE, "{err}");
+}
+
+/// `version >= 1` and `content_bytes >= 0` are the engine's to refuse, in
+/// both tables.
+#[tokio::test]
+async fn a_version_below_1_or_negative_content_bytes_is_refused() {
+    let w = World::fresh("wiki_db_migration_checks").await;
+    for (version, bytes) in [(0i64, 1i32), (1, -1)] {
+        let err = sqlx::query(
+            "INSERT INTO wiki_page (id, version, project_id, owner_user_id, visibility, \
+             created_by, updated_by, created_at, updated_at, title, content, content_bytes) \
+             VALUES ('x', $1, 'p', 'u', 1, 'u', 'u', now(), now(), 't', 'c', $2)",
+        )
+        .bind(version)
+        .bind(bytes)
+        .execute(&w.pool)
+        .await
+        .expect_err("refused");
+        assert_eq!(
+            code(&err),
+            CHECK_FAILED,
+            "wiki_page {version} {bytes}: {err}"
+        );
+
+        let err = sqlx::query(
+            "INSERT INTO wiki_page_version (page_id, version, name, title, content, \
+             content_bytes, category, tags, links, updated_by, created_at) \
+             VALUES ('x', $1, '', 't', 'c', $2, '', '[]', '[]', 'u', now())",
+        )
+        .bind(version)
+        .bind(bytes)
+        .execute(&w.pool)
+        .await
+        .expect_err("refused");
+        assert_eq!(
+            code(&err),
+            CHECK_FAILED,
+            "wiki_page_version {version} {bytes}: {err}"
+        );
+    }
+}
+
+/// `"C"` orders by byte, so W3's keyset pages do not depend on the locale the
+/// cluster was initialised with: upper case sorts before lower case.
+#[tokio::test]
+async fn page_ids_sort_by_byte() {
+    let w = World::fresh("wiki_db_migration_id_order").await;
+    for id in ["b", "a", "B"] {
+        insert_page(&w.pool, id, "").await.expect("insert");
+    }
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM wiki_page ORDER BY id")
+        .fetch_all(&w.pool)
+        .await
+        .expect("ids");
+    assert_eq!(ids, ["B", "a", "b"]);
+}
+
+#[tokio::test]
+async fn a_second_migrate_applies_nothing() {
+    let w = World::fresh("wiki_db_migration_twice").await;
+    let again = yadgar_store::migrate::pg::apply(
+        &w.pool,
+        &yadgar_wiki_db::schema::migrations().expect("set"),
+        &support::lock(),
+    )
+    .await
+    .expect("migrate again");
+    assert_eq!(again, 3);
+}
+
+/// No migration creates an extension, and slice 1 has no chunk table and no
+/// text index (plan, Schema 5).
+#[test]
+fn no_migration_creates_an_extension_or_a_chunk_table() {
+    let set = yadgar_wiki_db::schema::migrations().expect("set");
+    let mut seen = 0;
+    for m in set.pending_after(0) {
+        let sql = m.sql.to_ascii_uppercase();
+        assert!(
+            !sql.contains("CREATE EXTENSION"),
+            "migration {} creates an extension",
+            m.version
+        );
+        assert!(
+            !sql.contains("WIKI_PAGE_CHUNK") && !sql.contains("USING BM25"),
+            "migration {} is W9's",
+            m.version
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 3, "the scan read every migration");
+}

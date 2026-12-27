@@ -10,23 +10,16 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use sqlx::{Connection, MySqlPool};
+use sqlx::PgPool;
 use tonic::transport::Server;
 use yadgar_lifecycle::{drain_within, Drain, DRAIN_BUDGET};
-use yadgar_store::capability::{Capability, CapabilitySet};
 use yadgar_store::credentials::{CredentialSource, Secret};
 use yadgar_store::migrate::LockOptions;
-use yadgar_store::pool::PoolConfig;
-use yadgar_store::{migrate, probe};
+use yadgar_store::pool::pg::PgPoolConfig;
 
-use yadgar_wiki_db::{boot, rotate, schema};
-
-/// What this module needs of its engine (D69). Addressed, not ranked — so no
-/// vector search and no full-text (D10). Requiring either would make this module
-/// refuse to boot on an engine that serves it perfectly well.
-fn required() -> CapabilitySet {
-    CapabilitySet::from([Capability::Transactions, Capability::RowLocking])
-}
+use yadgar_wiki_db::boot::engine;
+use yadgar_wiki_db::pb::yadgar::wiki::v1::wiki_db_service_server::WikiDbServiceServer;
+use yadgar_wiki_db::{boot, rotate, schema, service::WikiDb};
 
 /// A knob this process reads from ONE source, refusing rather than inventing.
 ///
@@ -159,17 +152,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // is REQUESTED; a `timeout` wrapped round the serving future itself would fix
     // its deadline at boot and end the process a few seconds later on every boot,
     // having asked nothing to stop.
-    // THE MODULE'S SERVICES GO HERE. The wiki serves no RPC: it has no
-    // proto yet. Add the generated server to `routes` (for example
-    // `routes.add_service(FooDbServiceServer::new(FooDb::new(pool)))`) and hand
-    // it `pool`. Until then the pool is held for the life of the server and
-    // closed after the drain.
-    let routes = tonic::service::Routes::default();
-
     let (ask_to_stop, stop_requested) = tokio::sync::oneshot::channel();
-    let serving = tokio::spawn(server.add_routes(routes).serve_with_shutdown(addr, async {
-        let _ = stop_requested.await;
-    }));
+    let serving = tokio::spawn(
+        server
+            .add_service(WikiDbServiceServer::new(WikiDb::new(pool)))
+            // ONE DRAIN PATH, TWO REASONS TO TAKE IT. `serve_with_shutdown` stops
+            // accepting and lets in-flight calls finish, so the rotation exit gets
+            // the same drain a signal does rather than a second mechanism beside
+            // it.
+            .serve_with_shutdown(addr, async {
+                let _ = stop_requested.await;
+            }),
+    );
+
+    // WHAT ENDS THE SERVE, and nothing else does — see `stop_when`. Built here
+    // and polled by `drain_within` below, exactly as the inline `async` block it
+    // replaces was: an `async fn` runs nothing until something polls it.
     let stop = stop_when(signals, tls_inputs, schedule);
 
     match drain_within(serving, ask_to_stop, stop, DRAIN_BUDGET).await {
@@ -183,7 +181,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         ),
     }
 
-    pool.close().await;
     Ok(())
 }
 
@@ -264,7 +261,7 @@ fn init_tracing() {
 /// migration in `main`, exactly where they were, because moving them forward
 /// would change which refusal an operator sees first for a broken environment.
 struct Configured {
-    config: PoolConfig,
+    config: PgPoolConfig,
     migration_lock: LockOptions,
     tls: Option<boot::ServerTls>,
     server: Server,
@@ -283,11 +280,11 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error>> {
     // decision.
     //
     // `.to_string()` on the way out, and not decoration: `main` returns
-    // `Box<dyn Error>`, which Rust prints with DEBUG — so a bare `?` put
-    // `ObsoleteRequireTls` on the operator's terminal instead of the paragraph
-    // saying which key to set instead. Every refusal in `boot` is written as a
+    // `Box<dyn Error>`, which Rust prints with DEBUG — so a bare `?` would put
+    // a variant name on the operator's terminal instead of the paragraph
+    // saying which key to set. Every refusal in `boot` is written as a
     // sentence for somebody reading a crash loop, and Debug threw all of them
-    // away. `wiki` has stringified for the same reason since its own transport
+    // away. `yadgarhq/task` has stringified for the same reason since its own transport
     // landed.
     let config = boot::pool_config(|key| std::env::var(key).ok()).map_err(|e| e.to_string())?;
     // The migration lock's wait, read beside the pool's knobs (ledger 814,
@@ -358,7 +355,7 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error>> {
     let tls_inputs = rotate::watch_set(
         tls.as_ref(),
         &db_password_file,
-        config.ssl_ca.as_deref(),
+        config.ssl_root_cert.as_deref(),
         &rotation_config,
     );
 
@@ -390,38 +387,36 @@ fn configure() -> Result<Configured, Box<dyn std::error::Error>> {
 
 /// Steps 1 and 2 of the boot order, and the pool that survives them.
 ///
-/// They are one function because they are one decision: the probe runs on a
-/// connection of its own and BEFORE the pool exists, and nothing may reach the
-/// engine between them.
+/// They are one function because they are one decision: the engine check runs
+/// on a connection of its own and BEFORE the pool exists, and nothing may reach
+/// the engine between them.
 async fn probe_and_migrate(
-    config: &PoolConfig,
+    config: &PgPoolConfig,
     secret: &Secret,
     migration_lock: &LockOptions,
-) -> Result<MySqlPool, Box<dyn std::error::Error>> {
-    // 1. PROBE, on a connection of its own and before the pool exists. Refusing
-    //    here is the whole point of D7.
-    //
-    //    Its own CONNECTION, never its own connection OPTIONS. This used to be a
-    //    `format!`-ed DSN with no `ssl-mode` in it, so the probe ran on sqlx's
-    //    `Preferred` default — which falls back to an unencrypted connection —
-    //    while the pool three lines down was on `Required`. The options come
-    //    from the same function the pool uses, so the two cannot disagree.
-    //
-    //    `.to_string()` for the same reason `pool_config` above carries it:
-    //    building these options REFUSES `verify_ca`, and that refusal is a
-    //    paragraph naming the mode to use instead. A bare `?` would Debug-print
-    //    `SslModeCannotVerify { .. }` into the crash loop and throw the sentence
-    //    away.
-    let options = boot::probe_connect_options(config, secret).map_err(|e| e.to_string())?;
-    let mut conn = sqlx::MySqlConnection::connect_with(&options).await?;
-    let report = probe::run(&mut conn).await?;
-    report.satisfies(&required())?;
-    conn.close().await?;
-    tracing::info!("engine satisfies the required capabilities");
+) -> Result<PgPool, Box<dyn std::error::Error>> {
+    // 1. CHECK THE ENGINE, on a connection of its own and before the pool
+    //    exists: PostgreSQL 17 or later (ADR-1638), and the capabilities this
+    //    module requires (D7). A MariaDB server is refused here, naming the
+    //    engine. `.to_string()` so the operator reads the sentence, not Debug.
+    let report = engine::check(config, secret)
+        .await
+        .map_err(|e| e.to_string())?;
+    report
+        .satisfies(&engine::required())
+        .map_err(|e| e.to_string())?;
+    tracing::info!(
+        required = %engine::required_names(),
+        "engine satisfies the required capabilities"
+    );
 
     // 2. MIGRATE. Refuses outright if the database is ahead of this binary.
-    let pool = yadgar_store::pool::connect(config, secret).await?;
-    let applied = migrate::apply(&pool, &schema::migrations()?, migration_lock).await?;
+    let pool = yadgar_store::pool::pg::connect(config, secret)
+        .await
+        .map_err(|e| e.to_string())?;
+    let applied = yadgar_store::migrate::pg::apply(&pool, &schema::migrations()?, migration_lock)
+        .await
+        .map_err(|e| e.to_string())?;
     tracing::info!(applied, "schema at migration {applied}");
 
     Ok(pool)

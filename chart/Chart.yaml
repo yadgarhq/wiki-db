@@ -1,6 +1,6 @@
 apiVersion: v2
 name: wiki-db
-description: The wiki module's -db twin — the only writer of its store.
+description: The wiki module's -db twin — the only writer of wiki pages, on PostgreSQL.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

@@ -8,7 +8,7 @@ adds the OTHER property: every key this chart's `values.yaml` declares is now
 enumerated, so a typo anywhere is refused at render naming the key and its JSON
 path, instead of being silently accepted and read as `nil`/zero by the binary or a
 template. `test_migration_lock_schema.py` and `test_render_checks.py` /
-`test_mariadb.py` already cover the bound and the boolean-shaped toggles
+`test_cnpg.py` already cover the bound and the boolean-shaped toggles
 respectively; this file does not re-assert either.
 
 TESTS HERE ASSERT THE SCHEMA KEY AND ITS JSON PATH ONLY, NEVER HELM'S OWN WORDING.

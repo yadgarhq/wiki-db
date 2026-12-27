@@ -1,10 +1,9 @@
-# What this module vendors from yadgarhq/proto (D70). `make proto` exports these
-# packages at the tag in PROTO_VERSION; CI runs the same export and fails on any
-# difference.
-#
-# THE WIKI VENDORS ONLY yadgar/common/v1, and generates nothing from it: it
-# has no build.rs. The file is here for two reasons. It is the line a module
-# extends with its own package (then copy build.rs from yadgarhq/task or
-# task-db). And the shared CI installs protoc only when PROTO_VERSION exists,
-# while yadgar-telemetry's build script needs protoc.
+# What this module vendors from yadgarhq/proto (D70). A subset, not the whole
+# set. yadgar/wiki/v1 imports yadgar/common/v1 and yadgar/tag/v1
+# (ListWikiPagesRequest.require_tags is a list of yadgar.tag.v1.TagIdSet). All
+# three are listed so the set this build compiles is stated here rather than
+# implied by the import graph. wikiapi/v1 is the logic tier's, not this module's.
+# Well-known types are not emitted; protoc supplies them.
 yadgar/common/v1
+yadgar/tag/v1
+yadgar/wiki/v1

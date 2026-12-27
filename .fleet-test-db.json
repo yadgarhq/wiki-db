@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "engine": "mariadb",
-  "major": "11.8",
-  "env": "YADGAR_TEST_DSN",
+  "engine": "postgres",
+  "major": "17",
+  "env": "YADGAR_TEST_PG_DSN",
   "test_db_prefix": "wiki_db_"
 }
