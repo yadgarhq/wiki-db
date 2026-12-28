@@ -17,6 +17,16 @@ use crate::sql::no_nul;
 /// The longest idempotency key, in characters (plan, Schema 3).
 const MAX_KEY_CHARS: usize = 255; // ADR-0569-EXCEPTION(CB): the claim column's width, a contract bound.
 
+/// Entries in `Scope.team_ids` (yaadgaar 1290).
+pub const MAX_TEAM_IDS: usize = 256; // ADR-0569-EXCEPTION(CB): contract bound, not a knob.
+/// One `Scope.team_ids` entry, in code points. Matches iam-db's `iam_team.id`
+/// VARCHAR(96), which covers "yadgar:team:" plus the 63-character name rule (75).
+pub const MAX_TEAM_ID: usize = 96; // ADR-0569-EXCEPTION(CB): contract bound, not a knob.
+/// `Scope.request_id`, in code points.
+pub const MAX_REQUEST_ID: usize = 128; // ADR-0569-EXCEPTION(CB): contract bound, not a knob.
+/// `Scope.instance_id`, in code points.
+pub const MAX_INSTANCE_ID: usize = 128; // ADR-0569-EXCEPTION(CB): contract bound, not a knob.
+
 /// What the insert writes, decided before the transaction.
 pub struct Insert {
     pub visibility: Visibility,
@@ -105,10 +115,26 @@ fn assigned_by_wiki_db(meta: &Meta) -> Result<(), Status> {
 
 /// The scope strings every write stores or claims under, against their
 /// columns' widths: an oversize value would otherwise reach the claim table
-/// and answer `INTERNAL`. W4's update and delete run it too.
+/// and answer `INTERNAL`. W4's update and delete run it too, and so does
+/// `sql::scope_of`, which every RPC calls before it takes a connection.
 pub fn scope_widths(scope: &Scope) -> Result<(), Status> {
     width("scope.user_id", &scope.user_id, 64)?;
-    width("scope.project_id", &scope.project_id, 255)
+    width("scope.project_id", &scope.project_id, 255)?;
+    width("scope.request_id", &scope.request_id, MAX_REQUEST_ID)?;
+    width("scope.instance_id", &scope.instance_id, MAX_INSTANCE_ID)?;
+    if scope.team_ids.len() > MAX_TEAM_IDS {
+        return Err(Status::invalid_argument(format!(
+            "scope.team_ids holds {} ids; at most {MAX_TEAM_IDS} are allowed",
+            scope.team_ids.len()
+        )));
+    }
+    for team in &scope.team_ids {
+        width("scope.team_ids", team, MAX_TEAM_ID)?;
+    }
+    for project in &scope.project_ids {
+        width("scope.project_ids", project, 255)?;
+    }
+    Ok(())
 }
 
 /// The visibility to store.

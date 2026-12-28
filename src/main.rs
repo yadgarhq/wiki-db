@@ -18,7 +18,6 @@ use yadgar_store::migrate::LockOptions;
 use yadgar_store::pool::pg::PgPoolConfig;
 
 use yadgar_wiki_db::boot::engine;
-use yadgar_wiki_db::pb::yadgar::wiki::v1::wiki_db_service_server::WikiDbServiceServer;
 use yadgar_wiki_db::project_arm::ProjectArm;
 use yadgar_wiki_db::{boot, rotate, schema, service::WikiDb};
 
@@ -157,7 +156,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (ask_to_stop, stop_requested) = tokio::sync::oneshot::channel();
     let serving = tokio::spawn(
         server
-            .add_service(WikiDbServiceServer::new(WikiDb::new(pool, project_arm)))
+            .add_service(WikiDb::new(pool, project_arm).into_server())
             // ONE DRAIN PATH, TWO REASONS TO TAKE IT. `serve_with_shutdown` stops
             // accepting and lets in-flight calls finish, so the rotation exit gets
             // the same drain a signal does rather than a second mechanism beside
