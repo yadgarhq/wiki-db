@@ -1,6 +1,6 @@
 //! ADR-1818's default, and the explicit-visibility refusal, without an engine.
 
-use super::{caller_fingerprint, default_visibility, visibility};
+use super::{caller_fingerprint, default_visibility, scope_widths, visibility};
 use crate::pb::yadgar::common::v1::{Scope, ScopeProjectClass, Visibility};
 
 fn scope(project: &str, class: i32) -> Scope {
@@ -80,4 +80,67 @@ fn a_caller_fingerprint_is_empty_or_32_bytes() {
         assert_eq!(err.code(), tonic::Code::InvalidArgument, "{len}");
         assert!(err.message().contains("caller_fingerprint"), "{len}");
     }
+}
+
+fn bounded(f: impl FnOnce(&mut Scope)) -> Scope {
+    let mut s = scope("p", ScopeProjectClass::Owned as i32);
+    f(&mut s);
+    s
+}
+
+#[test]
+fn scope_fields_at_their_bounds_are_accepted() {
+    let s = bounded(|s| {
+        s.team_ids = vec!["t".repeat(96); 256];
+        s.request_id = "r".repeat(128);
+        s.instance_id = "i".repeat(128);
+        s.project_id = "p".repeat(255);
+        s.project_ids = vec!["p".repeat(255); 3];
+    });
+    assert!(scope_widths(&s).is_ok());
+}
+
+#[test]
+fn each_scope_field_one_past_its_bound_is_refused_naming_the_field() {
+    let cases: [(&str, Scope); 6] = [
+        (
+            "scope.team_ids",
+            bounded(|s| s.team_ids = vec!["t".into(); 257]),
+        ),
+        (
+            "scope.team_ids",
+            bounded(|s| s.team_ids = vec!["t".repeat(97)]),
+        ),
+        (
+            "scope.request_id",
+            bounded(|s| s.request_id = "r".repeat(129)),
+        ),
+        (
+            "scope.instance_id",
+            bounded(|s| s.instance_id = "i".repeat(129)),
+        ),
+        (
+            "scope.project_ids",
+            bounded(|s| s.project_ids = vec!["p".repeat(256)]),
+        ),
+        // Code points, not bytes: 64 two-byte characters fit, 65 do not.
+        (
+            "scope.team_ids",
+            bounded(|s| s.team_ids = vec!["é".repeat(97)]),
+        ),
+    ];
+    for (field, s) in cases {
+        let status = scope_widths(&s).expect_err(field);
+        assert_eq!(status.code(), tonic::Code::InvalidArgument, "{field}");
+        assert!(status.message().contains(field), "{field}: {status:?}");
+    }
+    assert!(scope_widths(&bounded(|s| s.team_ids = vec!["é".repeat(96)])).is_ok());
+}
+
+#[test]
+fn the_longest_real_shape_team_id_is_accepted() {
+    // "yadgar:team:" (12) plus the 63-character name iam-db allows: 75.
+    let id = format!("yadgar:team:{}", "a".repeat(63));
+    assert_eq!(id.chars().count(), 75);
+    assert!(scope_widths(&bounded(|s| s.team_ids = vec![id])).is_ok());
 }

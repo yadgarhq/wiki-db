@@ -170,7 +170,6 @@ impl WikiDb {
         deadline: Deadline,
     ) -> Result<UpdateWikiPageResponse, Status> {
         let scope = scope_of(&req.scope)?;
-        validate::scope_widths(scope)?;
         no_nul("id", &req.id)?;
         let key = validate::key(req.idempotency.as_ref())?;
         let caller = validate::caller_fingerprint(&req.caller_fingerprint)?;
@@ -252,7 +251,6 @@ impl WikiDb {
         deadline: Deadline,
     ) -> Result<DeleteWikiPageResponse, Status> {
         let scope = scope_of(&req.scope)?;
-        validate::scope_widths(scope)?;
         no_nul("id", &req.id)?;
         let key = validate::key(req.idempotency.as_ref())?;
         let caller = validate::caller_fingerprint(&req.caller_fingerprint)?;

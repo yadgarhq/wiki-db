@@ -62,6 +62,7 @@ pub fn scope_of(scope: &Option<Scope>) -> Result<&Scope, Status> {
     for project in &scope.project_ids {
         no_nul("scope.project_ids", project)?;
     }
+    crate::write::validate::scope_widths(scope)?;
     read_set_of(scope)?;
     Ok(scope)
 }
