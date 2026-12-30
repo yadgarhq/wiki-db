@@ -30,11 +30,10 @@ tls:
   enabled: true
   clientAuth: "off"
 #
-# projectValidation: wiki W3 (WO18 (g)) gives PROJECT_VALIDATION_MODE and
-# PROJECT_VALIDATION_ORG_GRANTS no default, and the schema requires the block.
-# `counting` is the gateway chart's own shipped value for both, and the safe
-# direction: the PROJECT read arm stays off, so a PROJECT page reads as
-# owner-only.
+# projectValidation: wiki W3 (WO18 (g)) gives PROJECT_VALIDATION_ORG_GRANTS no
+# default, and the schema requires the block. `counting` is the safe direction
+# for an offline render: the PROJECT read arm stays off, so a PROJECT page
+# reads as owner-only. A deployment states what the gateway's own
+# `projectValidation.orgGrants` states.
 projectValidation:
-  mode: "counting"
   orgGrants: "counting"

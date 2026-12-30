@@ -2,29 +2,29 @@
 //!
 //! wiki-db reads no membership table (D3). A PROJECT page is readable by
 //! the members of its project only because the gateway refuses a caller who
-//! is not a member before the call reaches here. The gateway enforces that
-//! only when its `projectValidation.mode` and `projectValidation.orgGrants`
-//! are both `enforcing`; under `counting` it lets a non-member through and
+//! is not a member before the call reaches here. Project validation always
+//! enforces membership (ADR-1785), so there is no `mode` knob. The gateway
+//! checks org grants only when its `projectValidation.orgGrants` is
+//! `enforcing`; under `counting` it lets a caller without a grant through and
 //! counts it. So this module serves the arm only when its own chart states
-//! both as `enforcing`, and otherwise a PROJECT page reads as owner-only.
+//! `orgGrants` as `enforcing`, and otherwise a PROJECT page reads as
+//! owner-only.
 //!
-//! **NO DEFAULT (ADR-0569).** Both variables are rendered by the chart from
-//! required values. An absent, empty or unknown value refuses the boot, naming
+//! **NO DEFAULT (ADR-0569).** The variable is rendered by the chart from a
+//! required value. An absent, empty or unknown value refuses the boot, naming
 //! the variable: a default here would be a guess about another module's
 //! configuration, and the safe-looking guess (`counting`) would silently hide
 //! every PROJECT page from the people it was shared with.
 
-/// The chart's `projectValidation.mode`.
-pub const MODE: &str = "PROJECT_VALIDATION_MODE";
 /// The chart's `projectValidation.orgGrants`.
 pub const ORG_GRANTS: &str = "PROJECT_VALIDATION_ORG_GRANTS";
 
 /// The PROJECT arm, on or off for the life of the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectArm {
-    /// Both knobs state `enforcing`: a PROJECT page reads inside its project.
+    /// `orgGrants` states `enforcing`: a PROJECT page reads inside its project.
     On,
-    /// Either knob states `counting`: a PROJECT page reads as owner-only.
+    /// `orgGrants` states `counting`: a PROJECT page reads as owner-only.
     Off,
 }
 
@@ -33,16 +33,11 @@ impl ProjectArm {
         self == ProjectArm::On
     }
 
-    /// Read both knobs. On only when BOTH state `enforcing`: membership alone
+    /// Read the knob. On only when it states `enforcing`: membership alone
     /// does not admit an org-project reader whose team grant is unchecked.
     pub fn from_env(env: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let mode = enforcing(&env, MODE, "projectValidation.mode")?;
-        let grants = enforcing(&env, ORG_GRANTS, "projectValidation.orgGrants")?;
-        Ok(if mode && grants {
-            ProjectArm::On
-        } else {
-            ProjectArm::Off
-        })
+        let on = enforcing(&env, ORG_GRANTS, "projectValidation.orgGrants")?;
+        Ok(if on { ProjectArm::On } else { ProjectArm::Off })
     }
 }
 
@@ -69,53 +64,44 @@ fn enforcing(
 mod tests {
     use super::*;
 
-    fn env(
-        mode: Option<&'static str>,
-        grants: Option<&'static str>,
-    ) -> impl Fn(&str) -> Option<String> {
+    fn env(grants: Option<&'static str>) -> impl Fn(&str) -> Option<String> {
         move |key| match key {
-            MODE => mode.map(String::from),
             ORG_GRANTS => grants.map(String::from),
+            // A stale chart may still render the removed variable; it must not matter.
+            "PROJECT_VALIDATION_MODE" => Some("counting".to_string()),
             _ => None,
         }
     }
 
     #[test]
-    fn both_enforcing_turns_the_arm_on() {
+    fn org_grants_enforcing_alone_turns_the_arm_on() {
         assert_eq!(
-            ProjectArm::from_env(env(Some("enforcing"), Some("enforcing"))),
+            ProjectArm::from_env(env(Some("enforcing"))),
             Ok(ProjectArm::On)
         );
     }
 
     #[test]
-    fn either_counting_turns_the_arm_off() {
-        for (m, g) in [
-            ("counting", "enforcing"),
-            ("enforcing", "counting"),
-            ("counting", "counting"),
-        ] {
-            assert_eq!(
-                ProjectArm::from_env(env(Some(m), Some(g))),
-                Ok(ProjectArm::Off),
-                "{m} / {g}"
-            );
-        }
+    fn org_grants_counting_turns_the_arm_off() {
+        assert_eq!(
+            ProjectArm::from_env(env(Some("counting"))),
+            Ok(ProjectArm::Off)
+        );
     }
 
     #[test]
     fn an_absent_knob_refuses_naming_the_variable() {
-        let err = ProjectArm::from_env(env(None, Some("enforcing"))).unwrap_err();
-        assert!(err.contains(MODE), "{err}");
-        let err = ProjectArm::from_env(env(Some("enforcing"), None)).unwrap_err();
+        let err = ProjectArm::from_env(env(None)).unwrap_err();
         assert!(err.contains(ORG_GRANTS), "{err}");
+        assert!(!err.contains("projectValidation.mode"), "{err}");
     }
 
     #[test]
     fn an_unknown_or_empty_value_refuses() {
         for bad in ["", "Enforcing", "on", "true"] {
-            let err = ProjectArm::from_env(env(Some(bad), Some("enforcing"))).unwrap_err();
-            assert!(err.contains(MODE), "{bad:?}: {err}");
+            let err = ProjectArm::from_env(env(Some(bad))).unwrap_err();
+            assert!(err.contains(ORG_GRANTS), "{bad:?}: {err}");
+            assert!(!err.contains("mode"), "{bad:?}: {err}");
         }
     }
 }

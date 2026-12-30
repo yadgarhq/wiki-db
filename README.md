@@ -16,7 +16,7 @@ Stages W2, W3 and W4 of the plan: boot, TLS, the schema and the chart (W2);
 `CreateWikiPage`, `GetWikiPage`, `BatchGetWikiPages` and `ListWikiPages` (W3);
 and `UpdateWikiPage`, `DeleteWikiPage`, `ListWikiPageVersions`,
 `GetWikiPageVersion` and `LookupWrite` (W4). A PROJECT page is readable inside
-its project only while the chart states both `projectValidation` knobs
+its project only while the chart states `projectValidation.orgGrants`
 `enforcing`; otherwise it reads as owner-only (wiki plan WO18 (g)). Writes are
 owner-only compare-and-set at READ COMMITTED: the claim, then the page row
 lock, then the version row copied from the locked row. A delete is soft and
@@ -112,7 +112,7 @@ hand-written (D16).
 | `LISTEN_KEEPALIVE_TIMEOUT_SECS`                                 | required — `server.limits.keepaliveTimeoutSeconds` (10)                                       | range 1..600, and below the interval; the chart refuses a pair that is not                                                                                                                                                                                                                                                                                                             |
 | `LISTEN_MAX_HEADER_LIST_BYTES`                                  | required — `server.limits.maxHeaderListBytes` (16384)                                         | range 1024..1048576                                                                                                                                                                                                                                                                                                                                                                    |
 | `LISTEN_MAX_CONNECTION_AGE_SECS`                                | required — `server.limits.maxConnectionAgeSeconds` (1800)                                     | range 1..86400; seconds a connection lives before GOAWAY. Read by yadgar-lifecycle from v0.4.0 on, ignored by older releases                                                                                                                                                                                                                                                           |
-| `PROJECT_VALIDATION_MODE` / `PROJECT_VALIDATION_ORG_GRANTS`     | required — from `projectValidation.mode` / `.orgGrants`                                       | each `counting` or `enforcing`, as the gateway's chart states it; the PROJECT read arm is on only when both are `enforcing` (ADR-1672, WO18 (g)). Absent, empty or any other value refuses the boot, naming the variable                                                                                                                                                               |
+| `PROJECT_VALIDATION_ORG_GRANTS`                                 | required — from `projectValidation.orgGrants`                                                 | `counting` or `enforcing`, as the gateway's chart states it; the PROJECT read arm is on only when it is `enforcing` (ADR-1672, WO18 (g)). Absent, empty or any other value refuses the boot, naming the variable                                                                                                                                                                       |
 
 ## The Service is headless, deliberately
 

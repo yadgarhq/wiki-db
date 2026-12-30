@@ -230,26 +230,27 @@ database:
         memory: 768Mi
 
 # THE PROJECT READ ARM (ADR-1672; wiki plan WO18 (g)), and NO DEFAULT FOR
-# EITHER KEY.
+# THE KEY.
 #
 # A wiki page stored with visibility PROJECT is readable by every member of
 # its project. wiki-db reads no membership table (D3): it relies on the
 # gateway refusing a caller who is not a member of `Scope.project_id` before
-# the call arrives (WO18 (a)). The gateway does that only when its own
-# `projectValidation.mode` and `projectValidation.orgGrants` are both
-# `enforcing`; under `counting` it lets a non-member through and only counts
-# it. So wiki-db serves the PROJECT arm only when THIS chart states both as
-# `enforcing`. With either one `counting`, a PROJECT page reads as owner-only.
+# the call arrives (WO18 (a)). Project validation always enforces membership
+# (ADR-1785), so there is no `mode` key. The gateway checks org grants only
+# when its own `projectValidation.orgGrants` is `enforcing`; under `counting`
+# it lets a caller without a grant through and only counts it. So wiki-db
+# serves the PROJECT arm only when THIS chart states `orgGrants` as
+# `enforcing`. With `counting`, a PROJECT page reads as owner-only.
 #
-# Set both to what the gateway's chart states, `"counting"` or `"enforcing"`.
-# They render PROJECT_VALIDATION_MODE and PROJECT_VALIDATION_ORG_GRANTS, which
-# the binary reads with no default (ADR-0569) and refuses to boot without.
-# `chart/values.schema.json` requires the block, `templates/render-checks.yaml`
-# refuses any other value by name, and `chart/ci/values.yaml` states
-# `counting` so every shared gate that renders this chart offline has a value.
+# Set `orgGrants` to what the gateway's chart states, `"counting"` or
+# `"enforcing"`. It renders PROJECT_VALIDATION_ORG_GRANTS, which the binary
+# reads with no default (ADR-0569) and refuses to boot without.
+# `chart/values.schema.json` requires the block and refuses any other key in
+# it (`mode` is removed), `templates/render-checks.yaml` refuses any other
+# value by name, and `chart/ci/values.yaml` states `counting` so every shared
+# gate that renders this chart offline has a value.
 #
 # projectValidation:
-#   mode: "enforcing"
 #   orgGrants: "enforcing"
 
 # THE OTHER TRANSPORT THIS POD HAS, and the one `database.sslMode` says nothing
