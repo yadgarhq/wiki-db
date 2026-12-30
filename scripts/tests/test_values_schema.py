@@ -92,9 +92,8 @@ REQUIRED_NO_DEFAULT = {
     # LISTEN_TLS_CLIENT_AUTH, so the chart has no default for the value that
     # renders it either.
     ("tls", "clientAuth"),
-    # wiki W3 (WO18 (g)): the binary reads PROJECT_VALIDATION_MODE and
-    # PROJECT_VALIDATION_ORG_GRANTS with no default.
-    ("projectValidation", "mode"),
+    # wiki W3 (WO18 (g)): the binary reads PROJECT_VALIDATION_ORG_GRANTS with
+    # no default. `mode` is removed (ADR-1785, yaadgaar #1170).
     ("projectValidation", "orgGrants"),
 }
 
@@ -414,8 +413,7 @@ def test_tls_client_auth_absent_is_refused_by_the_schema(tmp_path: Path) -> None
     # `projectValidation` is stated so the root's own `required` (wiki W3)
     # is not the first refusal helm prints.
     values = overlay(
-        'tls:\n  enabled: true\nprojectValidation:\n  mode: "counting"\n'
-        '  orgGrants: "counting"\n',
+        'tls:\n  enabled: true\nprojectValidation:\n  orgGrants: "counting"\n',
         tmp_path,
     )
     assert_schema_refuses_client_auth(
@@ -441,7 +439,7 @@ def lint(chart: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-PROJECT_VALIDATION_STATED = 'projectValidation:\n  mode: "counting"\n  orgGrants: "counting"\n'
+PROJECT_VALIDATION_STATED = 'projectValidation:\n  orgGrants: "counting"\n'
 
 
 def chart_with_project_validation(tmp_path: Path) -> Path:
@@ -886,7 +884,7 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
             "clientAuth",
         ],
     },
-    "projectValidation": {"type": "object", "required": ["mode", "orgGrants"]},
+    "projectValidation": {"type": "object", "required": ["orgGrants"]},
     "server": {"type": "object", "required": ["limits"]},
     "server.limits": {
         "type": "object",
