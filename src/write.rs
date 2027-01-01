@@ -20,6 +20,7 @@ use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
 use tonic::Status;
 use yadgar_dial::Deadline;
+use yadgar_store::idem::pg::ClaimWithinError;
 use yadgar_store::idem::{self, Claim, ClaimTable, Claimed, IdemError};
 
 use crate::pb::yadgar::common::v1::{Meta, Scope};
@@ -33,6 +34,8 @@ use crate::txn;
 mod cas;
 pub mod mask;
 mod payload;
+#[cfg(test)]
+mod tests;
 pub mod validate;
 
 use validate::Insert;
@@ -89,10 +92,16 @@ impl WikiDb {
         deadline: Deadline,
     ) -> Result<CreateWikiPageResponse, Failure> {
         let mut held = txn::acquire(&self.pool, deadline).await?;
+        let ceiling = held.ceiling();
         let mut tx = held.begin_write(deadline).await?;
-        match idem::pg::claim(&mut tx, table, claim, &payload::create(page))
-            .await
-            .map_err(idem_failure)?
+        // A REPLAY CAN WAIT TWICE: on another session's uncommitted claim, then
+        // on the stored row. `claim_within` re-arms `lock_timeout` between the
+        // two from what is left (ADR-1919 (3)).
+        match idem::pg::claim_within(&mut tx, table, claim, &payload::create(page), || {
+            deadline.bound(ceiling)
+        })
+        .await
+        .map_err(claim_failure)?
         {
             Claimed::Fresh => {}
             Claimed::Replay(original) => {
@@ -198,6 +207,25 @@ pub(crate) fn idem_failure(e: IdemError) -> Failure {
     match e {
         IdemError::Database(e) => engine(e),
         other => Failure::Status(idem_error(other)),
+    }
+}
+
+/// A `claim_within` error as a [`Failure`] (ADR-1919 (3), yaadgaar 1526).
+///
+/// A deadline spent before the replay's second lock wait is the caller's
+/// `DEADLINE_EXCEEDED`, as a status so it is never retried. An idempotency-unit
+/// error maps as [`idem_failure`] maps it, so a `55P03` on the replay's
+/// `FOR UPDATE` is classified under ADR-1616 (`UNAVAILABLE`, no retry).
+pub(crate) fn claim_failure(e: ClaimWithinError) -> Failure {
+    match e {
+        ClaimWithinError::DeadlineSpent => Failure::Status(Status::deadline_exceeded(
+            "the caller's deadline passed before the wait on the stored claim",
+        )),
+        ClaimWithinError::Idem(e) => idem_failure(e),
+        other => {
+            tracing::error!(error = %other, "wiki-db met an unknown claim error");
+            Failure::Status(Status::internal("storage error"))
+        }
     }
 }
 

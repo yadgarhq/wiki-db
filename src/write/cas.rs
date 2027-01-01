@@ -48,6 +48,8 @@
 //! retries the whole transaction, a lock timeout (`55P03`) answers
 //! `UNAVAILABLE` at once. `yadgar_store::sqlstate` classifies.
 
+use std::time::Duration;
+
 use prost::Message as _;
 use sqlx::types::Json;
 use sqlx::{Postgres, Row as _, Transaction};
@@ -57,7 +59,8 @@ use yadgar_store::idem::{self, Claim, ClaimTable, Claimed};
 
 use super::mask::{self, Field};
 use super::{
-    idem_failure, insert_version, payload, validate, CLAIMS, DELETE_WIKI_PAGE, UPDATE_WIKI_PAGE,
+    claim_failure, idem_failure, insert_version, payload, validate, CLAIMS, DELETE_WIKI_PAGE,
+    UPDATE_WIKI_PAGE,
 };
 use crate::pb::yadgar::common::v1::{Meta, Scope};
 use crate::pb::yadgar::wiki::v1::*;
@@ -129,11 +132,20 @@ impl<'a> Cas<'a> {
     }
 
     /// Take the claim. `Ok(Some(bytes))` is a replay of the stored answer.
-    async fn claim(&self, tx: &mut Transaction<'_, Postgres>) -> Result<Option<Vec<u8>>, Failure> {
+    /// A replay's two lock waits end by `deadline` (`claim_within`, ADR-1919
+    /// (3)); `ceiling` is [`txn::Held::ceiling`].
+    async fn claim(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        deadline: Deadline,
+        ceiling: Duration,
+    ) -> Result<Option<Vec<u8>>, Failure> {
         let table = ClaimTable::new(CLAIMS).map_err(idem_failure)?;
-        match idem::pg::claim(tx, &table, &self.claim, &self.payload)
-            .await
-            .map_err(idem_failure)?
+        match idem::pg::claim_within(tx, &table, &self.claim, &self.payload, || {
+            deadline.bound(ceiling)
+        })
+        .await
+        .map_err(claim_failure)?
         {
             Claimed::Fresh => Ok(None),
             Claimed::Replay(original) => Ok(Some(original)),
@@ -202,7 +214,7 @@ impl WikiDb {
         let mut tx = held.begin_write(deadline).await?;
         // 1. THE CLAIM COMES FIRST, so a replay answers before the CAS below
         // runs against a version the first attempt already moved.
-        if let Some(original) = cas.claim(&mut tx).await? {
+        if let Some(original) = cas.claim(&mut tx, deadline, ceiling).await? {
             tx.rollback().await.map_err(engine)?;
             return decode(&original);
         }
@@ -281,7 +293,7 @@ impl WikiDb {
         let mut held = txn::acquire(&self.pool, deadline).await?;
         let ceiling = held.ceiling();
         let mut tx = held.begin_write(deadline).await?;
-        if let Some(original) = cas.claim(&mut tx).await? {
+        if let Some(original) = cas.claim(&mut tx, deadline, ceiling).await? {
             tx.rollback().await.map_err(engine)?;
             return decode(&original);
         }
