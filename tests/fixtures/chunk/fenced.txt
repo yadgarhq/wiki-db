@@ -1,0 +1,16 @@
+# Before
+intro
+
+```sh
+# C
+echo not a heading
+```
+
+~~~~
+# also code
+~~~
+# still code: the fence needs four tildes
+~~~~
+
+## After
+tail

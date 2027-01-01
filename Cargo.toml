@@ -38,7 +38,11 @@ description = "The wiki module's -db twin: the only writer of wiki pages, servin
 # `v0.9.6` EXPORTS THE WRITE SESSION'S `lock_timeout` (yaadgaar 1167):
 # `pool::pg::set_local_lock_timeout`, which `txn::Held::begin_write` calls,
 # and `idem::decide_lookup`.
-yadgar-store = { git = "https://github.com/yadgarhq/store.git", tag = "v0.9.6", features = [
+#
+# `v0.9.8` BOUNDS BOTH LOCK WAITS OF A KEYED REPLAY (ADR-1919 (3), yaadgaar
+# 1526): `idem::pg::claim_within` re-arms `lock_timeout` before the replay's
+# `FOR UPDATE`, and `pool::pg::relock`, which `txn::Held::relock` calls.
+yadgar-store = { git = "https://github.com/yadgarhq/store.git", tag = "v0.9.8", features = [
   "postgres",
 ] }
 # In tonic 0.14 prost codegen moved out to tonic-prost; there is no "prost"
@@ -121,6 +125,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # dev dependency until W3; `tests/chart_request_deadline.rs` still reads
 # `min_request_timeout()` back from it.
 yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.5" }
+# THE BACKFILL'S GAUGE (W9): `yadgar_wiki_db_unchunked_pages`, set through the
+# `metrics` facade the exporter `yadgar-telemetry` installs already records.
+# The same major the lock file already holds by way of `yadgar-lifecycle`, so
+# no new crate enters the tree.
+metrics = "0.25"
 # `yadgar:wiki:<uuidv7>` (D42): time-ordered, so the keyset on `id` is
 # creation order. The same crate and feature memory-db uses.
 uuid = { version = "1", features = ["v7"] }

@@ -193,12 +193,37 @@ database:
     # PostgreSQL 17 (ADR-1638) on the one image yadgarhq builds for every
     # CloudNativePG cluster in the estate (ADR-1821 D1; P10b, yaadgaar #1129;
     # yadgarhq/actions `containers/cnpg-postgresql`). It carries pgvector and
-    # pg_textsearch, and wiki-db uses neither yet: nothing is preloaded and no
-    # extension is created until W9 adds the chunk index. A value, so a
-    # mirrored registry can move it. PINNED BY DIGEST beside the tag (D61). The
-    # tag must start with the PostgreSQL major and minor, because CloudNativePG
-    # reads the version from it.
+    # pg_textsearch 1.6.1; wiki-db uses pg_textsearch from W9 (the chunk
+    # table's BM25 index). A value, so a mirrored registry can move it. PINNED
+    # BY DIGEST beside the tag (D61). The tag must start with the PostgreSQL
+    # major and minor, because CloudNativePG reads the version from it.
+    #
+    # An image WITHOUT pg_textsearch cannot start with `sharedPreloadLibraries`
+    # below: PostgreSQL refuses to boot when a preload library is missing. Empty
+    # both lists if you bring another image.
     image: ghcr.io/yadgarhq/cnpg-postgresql:17.12-202612251511@sha256:4d4962a4017d73da265455ef63442c77d6125aaa2a854f21cb0705e30440d2de
+
+    # RENDERED AS THE CLUSTER'S `spec.postgresql.shared_preload_libraries`, the
+    # libraries CloudNativePG adds to its own. pg_textsearch refuses to load
+    # unless it is preloaded. A change restarts the instance. Empty renders no
+    # field.
+    sharedPreloadLibraries:
+      - pg_textsearch
+
+    # THE EXTENSIONS THE CHART CREATES, never a -db migration (ADR-1821 D2).
+    # pg_textsearch is not a trusted extension and the application role is not
+    # a superuser, so the chart renders a CloudNativePG `Database` for
+    # `database.name`, and the operator creates each one with `ensure: present`.
+    # Removing a name here does NOT drop the extension. Empty renders no
+    # `Database`. An adopter who brings their own PostgreSQL
+    # (`database.create: false`) creates the extensions themselves. The boot
+    # requires pg_textsearch (W9).
+    #
+    # The object is named `<cluster>-<database.name>`, so while it renders,
+    # `database.name` must be one DNS-1123 label of at most 63 characters
+    # (render-checks.yaml).
+    extensions:
+      - pg_textsearch
 
     # ONE instance. More instances are CloudNativePG streaming replicas; the
     # two-replica invariant in this estate is about the SERVICES, and this

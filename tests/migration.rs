@@ -1,6 +1,7 @@
 //! The schema: migrations 1 to 3 (W2 of `plans/the-wiki-module.md`, Design
-//! "Schema" items 1-3), and the constraints PostgreSQL enforces itself (D82: a
-//! contract binds where it is enforced).
+//! "Schema" items 1-3), migrations 4 and 5 (W9: the chunk table and its BM25
+//! index), and the constraints PostgreSQL enforces itself (D82: a contract
+//! binds where it is enforced).
 //!
 //! Every insert here goes straight to the table. W2 has no RPC that writes a
 //! row, and the point is what the ENGINE refuses, whoever the writer is.
@@ -137,22 +138,126 @@ async fn insert_claim(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
     .map(|_| ())
 }
 
-/// W2 criterion 1: migrations apply on an empty database and the three tables
-/// exist.
+/// W2 criterion 1, and W9: migrations apply on an empty database and the four
+/// tables exist.
 #[tokio::test]
-async fn an_empty_database_boots_to_migration_3_with_the_three_tables() {
+async fn an_empty_database_boots_to_migration_6_with_the_four_tables() {
     let w = World::fresh("wiki_db_migration_boot").await;
-    assert_eq!(w.applied, 3, "migrations 1-3 apply, and no other");
+    assert_eq!(w.applied, 6, "migrations 1-6 apply, and no other");
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables \
          WHERE table_schema = current_schema() \
-         AND table_name IN ('wiki_page', 'wiki_page_version', 'wiki_write') \
+         AND table_name IN ('wiki_page', 'wiki_page_version', 'wiki_write', \
+                            'wiki_page_chunk') \
          ORDER BY table_name",
     )
     .fetch_all(&w.pool)
     .await
     .expect("tables");
-    assert_eq!(tables, ["wiki_page", "wiki_page_version", "wiki_write"]);
+    assert_eq!(
+        tables,
+        [
+            "wiki_page",
+            "wiki_page_chunk",
+            "wiki_page_version",
+            "wiki_write"
+        ]
+    );
+}
+
+/// W9 criterion: `wiki_page_chunk` has the plan's columns, primary key
+/// `(page_id, ordinal)`, and `pg_indexes` lists a pg_textsearch BM25 index on
+/// `search_text`.
+#[tokio::test]
+async fn the_chunk_table_has_the_plans_columns_key_and_bm25_index() {
+    let w = World::fresh("wiki_db_migration_chunk").await;
+    let pool = &w.pool;
+    for (name, data_type) in [
+        ("page_id", "character varying"),
+        ("version", "bigint"),
+        ("ordinal", "integer"),
+        ("heading_level", "smallint"),
+        ("heading_path", "jsonb"),
+        ("anchor", "text"),
+        ("text", "text"),
+        ("text_sha256", "bytea"),
+        ("search_text", "text"),
+    ] {
+        let c = column(pool, "wiki_page_chunk", name).await;
+        assert_eq!(c.data_type, data_type, "wiki_page_chunk.{name}");
+        assert!(!c.nullable, "wiki_page_chunk.{name} is NOT NULL");
+    }
+    assert_eq!(
+        column(pool, "wiki_page_chunk", "page_id")
+            .await
+            .collation
+            .as_deref(),
+        Some("C")
+    );
+    assert_eq!(
+        column(pool, "wiki_page_chunk", "anchor")
+            .await
+            .collation
+            .as_deref(),
+        Some("C")
+    );
+
+    let primary: Vec<Vec<String>> = indexes(pool, "wiki_page_chunk")
+        .await
+        .into_iter()
+        .filter(|i| i.primary)
+        .map(|i| i.columns)
+        .collect();
+    assert_eq!(
+        primary,
+        [vec!["page_id".to_string(), "ordinal".to_string()]]
+    );
+
+    let bm25: Vec<String> = sqlx::query_scalar(
+        "SELECT indexdef::text FROM pg_indexes \
+         WHERE schemaname = current_schema() AND tablename = 'wiki_page_chunk' \
+         AND indexname = 'wiki_page_chunk_bm25'",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("pg_indexes");
+    assert_eq!(bm25.len(), 1, "{bm25:?}");
+    assert!(bm25[0].contains("USING bm25 (search_text)"), "{}", bm25[0]);
+    assert_eq!(
+        index_columns(pool, "wiki_page_chunk_bm25").await,
+        ["search_text"]
+    );
+}
+
+/// The chunk table's CHECKs: a version below 1, a negative ordinal, a heading
+/// level over 6 and a digest that is not 32 bytes are refused by the engine.
+#[tokio::test]
+async fn the_chunk_table_refuses_what_its_checks_name() {
+    let w = World::fresh("wiki_db_migration_chunk_checks").await;
+    for (version, ordinal, level, digest) in [
+        (0_i64, 0_i32, 0_i16, 32_usize),
+        (1, -1, 0, 32),
+        (1, 0, 7, 32),
+        (1, 0, 0, 31),
+    ] {
+        let err = sqlx::query(
+            "INSERT INTO wiki_page_chunk (page_id, version, ordinal, heading_level, \
+             heading_path, anchor, text, text_sha256, search_text) \
+             VALUES ('p', $1, $2, $3, '[]', '', 't', $4, 't')",
+        )
+        .bind(version)
+        .bind(ordinal)
+        .bind(level)
+        .bind(vec![0_u8; digest])
+        .execute(&w.pool)
+        .await
+        .expect_err("refused");
+        assert_eq!(
+            code(&err),
+            CHECK_FAILED,
+            "{version} {ordinal} {level} {digest}"
+        );
+    }
 }
 
 /// W2 criterion 2, column by column.
@@ -450,13 +555,14 @@ async fn a_second_migrate_applies_nothing() {
     )
     .await
     .expect("migrate again");
-    assert_eq!(again, 3);
+    assert_eq!(again, 6);
 }
 
-/// No migration creates an extension, and slice 1 has no chunk table and no
-/// text index (plan, Schema 5).
+/// No migration creates an extension (the chart does, ADR-1821), and only
+/// migrations 4 and 5 are W9's: migrations 1 to 3 and 6 hold no chunk table
+/// and no text index (plan, Schema 5).
 #[test]
-fn no_migration_creates_an_extension_or_a_chunk_table() {
+fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
     let set = yadgar_wiki_db::schema::migrations().expect("set");
     let mut seen = 0;
     for m in set.pending_after(0) {
@@ -466,12 +572,9 @@ fn no_migration_creates_an_extension_or_a_chunk_table() {
             "migration {} creates an extension",
             m.version
         );
-        assert!(
-            !sql.contains("WIKI_PAGE_CHUNK") && !sql.contains("USING BM25"),
-            "migration {} is W9's",
-            m.version
-        );
+        let w9 = sql.contains("WIKI_PAGE_CHUNK") || sql.contains("USING BM25");
+        assert_eq!(w9, (4..=5).contains(&m.version), "migration {}", m.version);
         seen += 1;
     }
-    assert_eq!(seen, 3, "the scan read every migration");
+    assert_eq!(seen, 6, "the scan read every migration");
 }

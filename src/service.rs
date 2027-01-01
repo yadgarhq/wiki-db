@@ -3,8 +3,9 @@
 //! W3 serves `CreateWikiPage` and the three reads (`GetWikiPage`,
 //! `BatchGetWikiPages`, `ListWikiPages`). W4 serves `UpdateWikiPage`,
 //! `DeleteWikiPage`, the two history reads (`ListWikiPageVersions`,
-//! `GetWikiPageVersion`) and `LookupWrite` (`plans/the-wiki-module.md`). The
-//! operations live next door, in `write`, `read`, `history` and `lookup`,
+//! `GetWikiPageVersion`) and `LookupWrite`. W9 serves `SearchWikiPages` and
+//! `GetWikiPageSection` (`plans/the-wiki-module.md`). The operations live next
+//! door, in `write`, `read`, `history`, `lookup`, `search` and `section`,
 //! because what a handler does HERE is read the caller's deadline, start a
 //! `Call`, hand off, and record what came back.
 //!
@@ -255,6 +256,7 @@ impl WikiDbService for WikiDb {
         &self,
         request: Request<SearchWikiPagesRequest>,
     ) -> Result<Response<SearchWikiPagesResponse>, Status> {
+        let deadline = Deadline::of(&request);
         let req = request.into_inner();
         let call = Call::start(
             SERVICE,
@@ -263,8 +265,8 @@ impl WikiDbService for WikiDb {
             tel_scope(&req.scope),
         );
         call.run(
-            async move { not_built("SearchWikiPages") },
-            |r: &SearchWikiPagesResponse| envelope(r, r.hits.len() as u32),
+            async move { self.search(req, deadline).await },
+            |r| envelope(r, r.hits.len() as u32),
             status_name,
         )
         .await
@@ -275,6 +277,7 @@ impl WikiDbService for WikiDb {
         &self,
         request: Request<GetWikiPageSectionRequest>,
     ) -> Result<Response<GetWikiPageSectionResponse>, Status> {
+        let deadline = Deadline::of(&request);
         let req = request.into_inner();
         let call = Call::start(
             SERVICE,
@@ -283,22 +286,11 @@ impl WikiDbService for WikiDb {
             tel_scope(&req.scope),
         );
         call.run(
-            async move { not_built("GetWikiPageSection") },
-            |r: &GetWikiPageSectionResponse| envelope(r, 1),
+            async move { self.section(req, deadline).await },
+            |r| envelope(r, 1),
             status_name,
         )
         .await
         .map(Response::new)
     }
-}
-
-/// The two W8 reads (`SearchWikiPages`, `GetWikiPageSection`; yaadgaar 788)
-/// that proto v21.0.0 declares and this build does not serve yet. Each answers
-/// `UNIMPLEMENTED` and reads nothing, not even the scope: the answer a server
-/// gave for these paths before it vendored v21.0.0, so the wire does not move.
-/// The handler still opens its `Call` (D67), so a call to it is recorded.
-fn not_built<T>(rpc: &str) -> Result<T, Status> {
-    Err(Status::unimplemented(format!(
-        "{rpc} is not served by this wiki-db build: W8 (yaadgaar 788) is not built yet"
-    )))
 }

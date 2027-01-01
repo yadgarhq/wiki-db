@@ -8,12 +8,15 @@
 //! `plans/the-wiki-module.md` built boot, TLS and the schema; W3 serves
 //! `CreateWikiPage` and the three reads (`GetWikiPage`, `BatchGetWikiPages`,
 //! `ListWikiPages`); W4 serves update, delete, the two history reads and
-//! `LookupWrite`.
+//! `LookupWrite`; W9 keeps a chunk row set per page and serves search and
+//! section reads.
 
 #![forbid(unsafe_code)]
 
+pub mod backfill;
 pub mod boot;
 pub mod bounds;
+pub mod chunk;
 pub mod history;
 pub mod lookup;
 pub mod project_arm;
@@ -21,6 +24,8 @@ pub mod read;
 pub mod rotate;
 pub mod rows;
 pub mod schema;
+pub mod search;
+pub mod section;
 pub mod service;
 pub mod setting;
 pub mod sql;

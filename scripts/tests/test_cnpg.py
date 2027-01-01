@@ -66,29 +66,35 @@ EXPECTED_DEFAULT_KINDS = {
     "ServiceAccount": 1,
 }
 
-# The same set plus the Cluster and the instance NetworkPolicy (yaadgaar 1174),
-# once `database.create` is true. No CNPG `Database`: wiki-db creates no
-# extension until W9 (ADR-1821 D2).
-EXPECTED_OBJECTS_WITH_THE_INSTANCE = EXPECTED_DEFAULT_OBJECTS + 2
+# The same set plus the Cluster, its `Database` (wiki W9, ADR-1821) and the
+# instance NetworkPolicy (yaadgaar 1174), once
+# `database.create` is true.
+EXPECTED_OBJECTS_WITH_THE_INSTANCE = EXPECTED_DEFAULT_OBJECTS + 3
 
 CNPG_API_VERSION = "postgresql.cnpg.io/v1"
 CNPG_KIND = "Cluster"
+CNPG_DATABASE_KIND = "Database"
 
-# ADR-1821 D1: every CloudNativePG cluster in the estate runs yadgarhq's one
-# PostgreSQL 17 image (P10b, yaadgaar #1129), by digest. wiki-db W2 needs no
-# extension, so nothing is preloaded and no `Database` renders; the image is
-# the estate's anyway, so W9 adds the preload and the extension without an
-# image move. A LITERAL, because a value read from values.yaml agrees with
-# whatever values.yaml says.
+# WIKI W9 (ADR-1821 D1, D2): the engine image is yadgarhq's PostgreSQL 17 with
+# pgvector and pg_textsearch (P10b, yaadgaar #1129), by digest. pg_textsearch
+# refuses to load unless `shared_preload_libraries` names it, and it is not a
+# trusted extension, so the chart creates it through a CNPG `Database` (the
+# operator runs it as superuser); the application role runs no CREATE EXTENSION.
+# LITERALS, because the plan's criteria name these values, not "whatever
+# values.yaml says".
 EXPECTED_ENGINE_IMAGE = (
     "ghcr.io/yadgarhq/cnpg-postgresql:17.12-202612251511"
     "@sha256:4d4962a4017d73da265455ef63442c77d6125aaa2a854f21cb0705e30440d2de"
 )
+EXPECTED_PRELOAD = ["pg_textsearch"]
+# wiki-db uses pg_textsearch alone (W9): no column holds a vector.
+EXPECTED_EXTENSIONS = ["pg_textsearch"]
+EXPECTED_DATABASE_TERMS = 5
 
 # How many terms each comparison below puts side by side. Asserted rather than
 # trusted: a comparison that lines up zero terms finds no disagreement among them.
 EXPECTED_CONTRACT_TERMS = 4
-EXPECTED_POSTURE_TERMS = 6
+EXPECTED_POSTURE_TERMS = 7
 
 # THE TWO ANNOTATIONS THAT KEEP A DATA-BEARING OBJECT FROM BEING DELETED, and they
 # cover DIFFERENT paths — neither is a spare for the other. `Prune=false` is read off
@@ -151,6 +157,16 @@ def instances(rendered: list[dict]) -> list[dict]:
         for document in rendered
         if document.get("apiVersion") == CNPG_API_VERSION
         and document.get("kind") == CNPG_KIND
+    ]
+
+
+def databases(rendered: list[dict]) -> list[dict]:
+    """Every CloudNativePG Database in a render. PURE."""
+    return [
+        document
+        for document in rendered
+        if document.get("apiVersion") == CNPG_API_VERSION
+        and document.get("kind") == CNPG_DATABASE_KIND
     ]
 
 
@@ -341,12 +357,60 @@ def posture_disagreements(rendered: list[dict], values: dict) -> tuple[list[str]
             refuses_cleartext,
             instance_values["tls"]["required"],
         ),
+        (
+            "sharedPreloadLibraries",
+            field(instance, "spec", "postgresql", "shared_preload_libraries"),
+            instance_values["sharedPreloadLibraries"],
+        ),
     ]
 
     failures = [
         f"the instance's {what} is {rendered_value!r} and values.yaml says {wanted!r}"
         for what, rendered_value, wanted in terms
         if rendered_value != wanted
+    ]
+    return failures, len(terms)
+
+
+def database_disagreements(rendered: list[dict], values: dict) -> tuple[list[str], int]:
+    """How the rendered `Database` disagrees with the Cluster and the values. PURE.
+
+    THE IDENTITY TERMS ARE READ OFF THE CLUSTER IN THE SAME RENDER, never off
+    `values.yaml`: the `Database` must manage the database the Cluster bootstraps,
+    owned by the role the Cluster bootstraps, on that Cluster. A `Database` naming
+    another database would create the extensions where no query runs.
+    """
+    (instance,) = instances(rendered)
+    (database,) = databases(rendered)
+    wanted_extensions = [
+        {"name": name, "ensure": "present"}
+        for name in values["database"]["instance"]["extensions"]
+    ]
+    terms = [
+        (
+            "cluster.name",
+            field(database, "spec", "cluster", "name"),
+            field(instance, "metadata", "name"),
+        ),
+        (
+            "name",
+            field(database, "spec", "name"),
+            field(instance, "spec", "bootstrap", "initdb", "database"),
+        ),
+        (
+            "owner",
+            field(database, "spec", "owner"),
+            field(instance, "spec", "bootstrap", "initdb", "owner"),
+        ),
+        # RETAIN, STATED RATHER THAN DEFAULTED: deleting the `Database` object
+        # must never drop the pages it holds.
+        ("databaseReclaimPolicy", field(database, "spec", "databaseReclaimPolicy"), "retain"),
+        ("extensions", field(database, "spec", "extensions"), wanted_extensions),
+    ]
+    failures = [
+        f"the Database's {what} is {found!r} and must be {wanted!r}"
+        for what, found, wanted in terms
+        if found != wanted
     ]
     return failures, len(terms)
 
@@ -740,18 +804,155 @@ def test_the_engine_ceiling_follows_the_pool_arithmetics_own_key():
     assert field(instance, "spec", "postgresql", "parameters", "max_connections") == "57"
 
 
-# ── ADR-1821 D1: THE ESTATE IMAGE, AND NO EXTENSION YET (wiki W2) ─────────────
+# ── WIKI W9: THE EXTENSION IMAGE, THE PRELOAD AND THE DATABASE (ADR-1821) ────
 
 
-def test_the_default_engine_is_the_estate_image_with_nothing_preloaded():
-    """The default Cluster runs the estate's one image and preloads nothing.
+def test_the_default_engine_is_the_extension_image_with_pg_textsearch_preloaded():
+    """W9's preload, against literals (as memory M24's criteria).
 
     The posture gate above only proves the render follows `values.yaml`; this one
-    proves `values.yaml` ships the P10b image by digest. W2 needs no extension
-    (plan, W2), so no `shared_preload_libraries` and no CNPG `Database` render.
+    proves `values.yaml` ships the P10b image by digest and preloads pg_textsearch.
     """
-    rendered = objects(render_with_the_instance().stdout)
-    (instance,) = instances(rendered)
+    (instance,) = instances(objects(render_with_the_instance().stdout))
     assert field(instance, "spec", "imageName") == EXPECTED_ENGINE_IMAGE
-    assert "shared_preload_libraries" not in (instance["spec"].get("postgresql") or {})
-    assert [d for d in rendered if d.get("kind") == "Database"] == []
+    assert field(instance, "spec", "postgresql", "shared_preload_libraries") == EXPECTED_PRELOAD
+    # A sibling of `parameters`, never inside it: CloudNativePG manages
+    # `shared_preload_libraries` itself and refuses it as a parameter.
+    parameters = field(instance, "spec", "postgresql", "parameters")
+    assert "shared_preload_libraries" not in parameters, parameters
+
+
+def test_the_database_creates_the_extensions_on_the_database_the_cluster_bootstraps():
+    rendered = objects(render_with_the_instance().stdout)
+    assert len(databases(rendered)) == 1, databases(rendered)
+    failures, compared = database_disagreements(rendered, chart_values())
+    assert compared == EXPECTED_DATABASE_TERMS, compared
+    assert failures == [], "\n".join(failures)
+
+    (database,) = databases(rendered)
+    names = [extension["name"] for extension in database["spec"]["extensions"]]
+    assert names == EXPECTED_EXTENSIONS, names
+
+
+def test_the_default_render_creates_no_database_object():
+    rendered = objects(render(CHART).stdout)
+    assert databases(rendered) == [], databases(rendered)
+
+
+def test_the_preload_and_the_extensions_follow_their_keys_not_a_copy_of_the_defaults():
+    result = render(
+        CHART,
+        *DATABASE_TOGGLE_ON,
+        *API_VERSIONS_FOR_THE_INSTANCE,
+        "--set",
+        "database.instance.sharedPreloadLibraries={pg_textsearch,pg_stat_statements}",
+        "--set",
+        "database.instance.extensions={pg_textsearch}",
+    )
+    assert result.returncode == 0, result.stderr
+    rendered = objects(result.stdout)
+    (instance,) = instances(rendered)
+    (database,) = databases(rendered)
+    assert field(instance, "spec", "postgresql", "shared_preload_libraries") == [
+        "pg_textsearch",
+        "pg_stat_statements",
+    ]
+    assert database["spec"]["extensions"] == [{"name": "pg_textsearch", "ensure": "present"}]
+
+
+def test_empty_lists_render_no_preload_field_and_no_extensions():
+    result = render(
+        CHART,
+        *DATABASE_TOGGLE_ON,
+        *API_VERSIONS_FOR_THE_INSTANCE,
+        "--set-json",
+        "database.instance.sharedPreloadLibraries=[]",
+        "--set-json",
+        "database.instance.extensions=[]",
+    )
+    assert result.returncode == 0, result.stderr
+    rendered = objects(result.stdout)
+    (instance,) = instances(rendered)
+    assert field(instance, "spec", "postgresql", "shared_preload_libraries") is ABSENT
+    assert databases(rendered) == [], databases(rendered)
+
+
+def test_a_preload_or_extensions_value_that_is_not_a_list_of_names_is_refused():
+    for key, raw in (
+        ("sharedPreloadLibraries", '"pg_textsearch"'),
+        ("sharedPreloadLibraries", '[""]'),
+        ("extensions", '"vector"'),
+        ("extensions", "[1]"),
+    ):
+        result = render(
+            CHART,
+            *DATABASE_TOGGLE_ON,
+            *API_VERSIONS_FOR_THE_INSTANCE,
+            "--set-json",
+            f"database.instance.{key}={raw}",
+        )
+        assert result.returncode != 0, (key, raw, result.stdout[:200])
+        assert f"database.instance.{key}" in result.stderr, (key, raw, result.stderr)
+
+
+def test_a_database_that_names_another_owner_reddens_the_database_gate(tmp_path):
+    """THE RED CASE for `database_disagreements`, constructed rather than described.
+
+    The owner is rewritten to a literal in a copy of the template, so the
+    `Database` would manage the database for a role the Cluster never bootstraps.
+    The comparison still lines up every term, and the failure names the owner.
+    """
+    chart = tmp_path / "chart"
+    shutil.copytree(CHART, chart)
+    template = chart / "templates" / "database.yaml"
+    text = template.read_text()
+    line = "  owner: {{ .Values.database.user | quote }}"
+    assert text.count(line) == 1, "the owner line moved; rewrite this red case"
+    template.write_text(text.replace(line, '  owner: "someone-else"'))
+
+    result = render_with_the_instance(chart)
+    assert result.returncode == 0, result.stderr
+    failures, compared = database_disagreements(objects(result.stdout), chart_values())
+    assert compared == EXPECTED_DATABASE_TERMS, compared
+    assert failures and "owner" in "\n".join(failures), failures
+
+
+def test_a_database_name_that_cannot_name_the_database_object_is_refused():
+    """`templates/database.yaml` names the object `<cluster>-<database.name>`.
+
+    A name with an underscore, an upper-case letter or a dot renders an invalid
+    Kubernetes name, and a name past PostgreSQL's 63-byte identifier limit is
+    truncated by the engine. Both are refused by key while the `Database`
+    renders.
+    """
+    for bad in ("wiki_db", "Wiki", "a.b", "x" * 64):
+        result = render(
+            CHART,
+            *DATABASE_TOGGLE_ON,
+            *API_VERSIONS_FOR_THE_INSTANCE,
+            "--set-string",
+            f"database.name={bad}",
+        )
+        assert result.returncode != 0, (bad, result.stdout[:200])
+        assert "database.name" in result.stderr, (bad, result.stderr)
+
+
+def test_a_valid_database_name_names_the_database_object():
+    result = render(
+        CHART,
+        *DATABASE_TOGGLE_ON,
+        *API_VERSIONS_FOR_THE_INSTANCE,
+        "--set-string",
+        "database.name=wiki-2",
+    )
+    assert result.returncode == 0, result.stderr
+    (database,) = databases(objects(result.stdout))
+    assert database["metadata"]["name"] == "wiki-db-pg-wiki-2"
+    assert database["spec"]["name"] == "wiki-2"
+
+
+def test_an_external_database_name_is_not_held_to_the_object_rule():
+    """With `database.create: false` no `Database` renders, so `database.name`
+    stays whatever the adopter's own engine accepts."""
+    result = render(CHART, "--set-string", "database.name=wiki_db")
+    assert result.returncode == 0, result.stderr

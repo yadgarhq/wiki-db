@@ -10,7 +10,11 @@
 //!    at all. wiki-db copies none of the claim code (WO14);
 //! 2. the page row, at version 1;
 //! 3. version row 1, copied from the page row by `INSERT ... SELECT`, which
-//!    sees this transaction's own insert. No `MAX(version)` read exists.
+//!    sees this transaction's own insert. No `MAX(version)` read exists;
+//! 4. from W9, the chunk rows of the new head version replace the page's old
+//!    ones ([`replace_chunks`]; plan, "Transactions" 4). Same transaction, so a
+//!    chunk row always carries its page's version, and a reader sees either
+//!    the old version's rows or the new one's, never a mix.
 //!
 //! No plain read precedes a lock: the claim insert is the first statement
 //! after `SET LOCAL lock_timeout`.
@@ -20,6 +24,7 @@ use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
 use tonic::Status;
 use yadgar_dial::Deadline;
+use yadgar_store::idem::pg::ClaimWithinError;
 use yadgar_store::idem::{self, Claim, ClaimTable, Claimed, IdemError};
 
 use crate::pb::yadgar::common::v1::{Meta, Scope};
@@ -33,6 +38,8 @@ use crate::txn;
 mod cas;
 pub mod mask;
 mod payload;
+#[cfg(test)]
+mod tests;
 pub mod validate;
 
 use validate::Insert;
@@ -89,10 +96,16 @@ impl WikiDb {
         deadline: Deadline,
     ) -> Result<CreateWikiPageResponse, Failure> {
         let mut held = txn::acquire(&self.pool, deadline).await?;
+        let ceiling = held.ceiling();
         let mut tx = held.begin_write(deadline).await?;
-        match idem::pg::claim(&mut tx, table, claim, &payload::create(page))
-            .await
-            .map_err(idem_failure)?
+        // A REPLAY CAN WAIT TWICE: on another session's uncommitted claim, then
+        // on the stored row. `claim_within` re-arms `lock_timeout` between the
+        // two from what is left (ADR-1919 (3)).
+        match idem::pg::claim_within(&mut tx, table, claim, &payload::create(page), || {
+            deadline.bound(ceiling)
+        })
+        .await
+        .map_err(claim_failure)?
         {
             Claimed::Fresh => {}
             Claimed::Replay(original) => {
@@ -116,6 +129,9 @@ impl WikiDb {
         let id = format!("yadgar:wiki:{}", uuid::Uuid::now_v7());
         let created = insert_page(&mut tx, &id, scope, page, insert).await?;
         insert_version(&mut tx, &id).await?;
+        replace_chunks(&mut tx, &id, 1, &page.title, &page.content)
+            .await
+            .map_err(engine)?;
         let response = CreateWikiPageResponse {
             meta: Some(Meta {
                 id,
@@ -192,12 +208,92 @@ async fn insert_version(tx: &mut Transaction<'_, Postgres>, id: &str) -> Result<
     Ok(())
 }
 
+/// The chunk rows of page `id` at `version` (plan, Design "Chunks and
+/// search"): the page's old rows are deleted and the splitter's chunks of
+/// `content` inserted, in the caller's transaction. Each row's `search_text`
+/// is the title, the heading path and the chunk text, one per line, so a
+/// title-only match finds the page; `text_sha256` is the engine's SHA-256 of
+/// the text's UTF-8 bytes.
+///
+/// The caller holds the page row's lock (the CAS, the create's insert or the
+/// backfill's `FOR UPDATE`), so no other writer replaces the rows between the
+/// delete and the insert.
+pub(crate) async fn replace_chunks(
+    conn: &mut sqlx::PgConnection,
+    id: &str,
+    version: i64,
+    title: &str,
+    content: &str,
+) -> Result<(), sqlx::Error> {
+    let chunks = crate::chunk::split(content);
+    let mut ordinals = Vec::with_capacity(chunks.len());
+    let mut levels = Vec::with_capacity(chunks.len());
+    let mut paths = Vec::with_capacity(chunks.len());
+    let mut anchors = Vec::with_capacity(chunks.len());
+    let mut texts = Vec::with_capacity(chunks.len());
+    let mut searches = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        ordinals.push(chunk.ordinal as i32);
+        levels.push(i16::from(chunk.heading_level));
+        paths.push(Json(chunk.heading_path.clone()));
+        searches.push(format!(
+            "{title}\n{}\n{}",
+            chunk.heading_path.join(" "),
+            chunk.text
+        ));
+        anchors.push(chunk.anchor);
+        texts.push(chunk.text);
+    }
+    sqlx::query("DELETE FROM wiki_page_chunk WHERE page_id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "INSERT INTO wiki_page_chunk (page_id, version, ordinal, heading_level, heading_path,
+                                     anchor, text, text_sha256, search_text)
+         SELECT $1, $2, t.ordinal, t.level, t.path, t.anchor, t.text,
+                sha256(convert_to(t.text, 'UTF8')), t.search
+         FROM UNNEST($3::int4[], $4::int2[], $5::jsonb[], $6::text[], $7::text[], $8::text[])
+              AS t(ordinal, level, path, anchor, text, search)",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(ordinals)
+    .bind(levels)
+    .bind(paths)
+    .bind(anchors)
+    .bind(texts)
+    .bind(searches)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// An idempotency-unit error as a [`Failure`]: an engine error is classified
 /// under ADR-1616, anything else is a status.
 pub(crate) fn idem_failure(e: IdemError) -> Failure {
     match e {
         IdemError::Database(e) => engine(e),
         other => Failure::Status(idem_error(other)),
+    }
+}
+
+/// A `claim_within` error as a [`Failure`] (ADR-1919 (3), yaadgaar 1526).
+///
+/// A deadline spent before the replay's second lock wait is the caller's
+/// `DEADLINE_EXCEEDED`, as a status so it is never retried. An idempotency-unit
+/// error maps as [`idem_failure`] maps it, so a `55P03` on the replay's
+/// `FOR UPDATE` is classified under ADR-1616 (`UNAVAILABLE`, no retry).
+pub(crate) fn claim_failure(e: ClaimWithinError) -> Failure {
+    match e {
+        ClaimWithinError::DeadlineSpent => Failure::Status(Status::deadline_exceeded(
+            "the caller's deadline passed before the wait on the stored claim",
+        )),
+        ClaimWithinError::Idem(e) => idem_failure(e),
+        other => {
+            tracing::error!(error = %other, "wiki-db met an unknown claim error");
+            Failure::Status(Status::internal("storage error"))
+        }
     }
 }
 

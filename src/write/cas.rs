@@ -29,7 +29,9 @@
 //!    writer committed, so exactly one of N racers at one version matches;
 //! 3. for an update, the version row, `INSERT ... SELECT` from the page row
 //!    this transaction now holds locked (`super::insert_version`, W3's own).
-//!    No `MAX(version)` read exists.
+//!    No `MAX(version)` read exists;
+//! 4. for an update, from W9, the new version's chunk rows replace the old
+//!    ones (`super::replace_chunks`), under the same lock.
 //!
 //! `tests/concurrency.rs` forces both interleavings that a read before step 2
 //! would get wrong.
@@ -48,6 +50,8 @@
 //! retries the whole transaction, a lock timeout (`55P03`) answers
 //! `UNAVAILABLE` at once. `yadgar_store::sqlstate` classifies.
 
+use std::time::Duration;
+
 use prost::Message as _;
 use sqlx::types::Json;
 use sqlx::{Postgres, Row as _, Transaction};
@@ -57,7 +61,8 @@ use yadgar_store::idem::{self, Claim, ClaimTable, Claimed};
 
 use super::mask::{self, Field};
 use super::{
-    idem_failure, insert_version, payload, validate, CLAIMS, DELETE_WIKI_PAGE, UPDATE_WIKI_PAGE,
+    claim_failure, idem_failure, insert_version, payload, replace_chunks, validate, CLAIMS,
+    DELETE_WIKI_PAGE, UPDATE_WIKI_PAGE,
 };
 use crate::pb::yadgar::common::v1::{Meta, Scope};
 use crate::pb::yadgar::wiki::v1::*;
@@ -129,11 +134,20 @@ impl<'a> Cas<'a> {
     }
 
     /// Take the claim. `Ok(Some(bytes))` is a replay of the stored answer.
-    async fn claim(&self, tx: &mut Transaction<'_, Postgres>) -> Result<Option<Vec<u8>>, Failure> {
+    /// A replay's two lock waits end by `deadline` (`claim_within`, ADR-1919
+    /// (3)); `ceiling` is [`txn::Held::ceiling`].
+    async fn claim(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        deadline: Deadline,
+        ceiling: Duration,
+    ) -> Result<Option<Vec<u8>>, Failure> {
         let table = ClaimTable::new(CLAIMS).map_err(idem_failure)?;
-        match idem::pg::claim(tx, &table, &self.claim, &self.payload)
-            .await
-            .map_err(idem_failure)?
+        match idem::pg::claim_within(tx, &table, &self.claim, &self.payload, || {
+            deadline.bound(ceiling)
+        })
+        .await
+        .map_err(claim_failure)?
         {
             Claimed::Fresh => Ok(None),
             Claimed::Replay(original) => Ok(Some(original)),
@@ -202,7 +216,7 @@ impl WikiDb {
         let mut tx = held.begin_write(deadline).await?;
         // 1. THE CLAIM COMES FIRST, so a replay answers before the CAS below
         // runs against a version the first attempt already moved.
-        if let Some(original) = cas.claim(&mut tx).await? {
+        if let Some(original) = cas.claim(&mut tx, deadline, ceiling).await? {
             tx.rollback().await.map_err(engine)?;
             return decode(&original);
         }
@@ -227,7 +241,7 @@ impl WikiDb {
         cas.push_where(&mut query, version);
         query.push(
             " RETURNING id, version, project_id, owner_user_id, team_id, visibility, \
-             created_by, updated_by, \
+             created_by, updated_by, title, content, \
              (EXTRACT(EPOCH FROM created_at) * 1000000)::BIGINT AS created_us, \
              (EXTRACT(EPOCH FROM updated_at) * 1000000)::BIGINT AS updated_us",
         );
@@ -243,6 +257,17 @@ impl WikiDb {
 
         // 3. The version row of the new version, from the row as locked.
         insert_version(&mut tx, cas.id).await?;
+        // 4. The new version's chunk rows replace the old ones, under the
+        // same row lock (W9). EVERY update does it, not only a content or
+        // title edit: the version moved, and a search keeps only chunk rows
+        // at their page's version.
+        let get = |e: sqlx::Error| Failure::Status(internal(e));
+        let version: i64 = row.try_get("version").map_err(get)?;
+        let title: String = row.try_get("title").map_err(get)?;
+        let content: String = row.try_get("content").map_err(get)?;
+        replace_chunks(&mut tx, cas.id, version, &title, &content)
+            .await
+            .map_err(engine)?;
         let response = UpdateWikiPageResponse {
             meta: Some(meta(&row)?),
         };
@@ -281,7 +306,7 @@ impl WikiDb {
         let mut held = txn::acquire(&self.pool, deadline).await?;
         let ceiling = held.ceiling();
         let mut tx = held.begin_write(deadline).await?;
-        if let Some(original) = cas.claim(&mut tx).await? {
+        if let Some(original) = cas.claim(&mut tx, deadline, ceiling).await? {
             tx.rollback().await.map_err(engine)?;
             return decode(&original);
         }

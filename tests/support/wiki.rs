@@ -466,3 +466,79 @@ impl World {
         );
     }
 }
+
+// ── W9: chunks, search and section reads ────────────────────────────────────
+
+impl World {
+    pub async fn section(
+        &self,
+        scope: &Scope,
+        id: &str,
+        anchor: &str,
+    ) -> Result<GetWikiPageSectionResponse, Status> {
+        self.db
+            .get_wiki_page_section(Request::new(GetWikiPageSectionRequest {
+                scope: Some(scope.clone()),
+                id: id.into(),
+                anchor: anchor.into(),
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+}
+
+/// A page titled `title` with `content`, no tags and no `meta`: the create
+/// picks its visibility (PROJECT under `S1`'s ORG class with a project). A
+/// test that needs PRIVATE says so with [`with_visibility`].
+pub fn page(title: &str, content: &str) -> WikiPage {
+    WikiPage {
+        title: title.into(),
+        content: content.into(),
+        ..Default::default()
+    }
+}
+
+impl World {
+    pub async fn search_with(
+        &self,
+        scope: &Scope,
+        req: SearchWikiPagesRequest,
+    ) -> Result<SearchWikiPagesResponse, Status> {
+        self.db
+            .search_wiki_pages(Request::new(SearchWikiPagesRequest {
+                scope: Some(scope.clone()),
+                ..req
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+
+    /// `query_text` with `limit`, and no filter.
+    pub async fn search(
+        &self,
+        scope: &Scope,
+        query_text: &str,
+        limit: i32,
+    ) -> Result<SearchWikiPagesResponse, Status> {
+        self.search_with(
+            scope,
+            SearchWikiPagesRequest {
+                query_text: query_text.into(),
+                limit,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// The ids of `query_text`'s hits with `limit 10`, panicking on a refusal.
+    pub async fn found(&self, scope: &Scope, query_text: &str) -> Vec<String> {
+        self.search(scope, query_text, 10)
+            .await
+            .expect("search")
+            .hits
+            .into_iter()
+            .map(|h| h.id)
+            .collect()
+    }
+}
