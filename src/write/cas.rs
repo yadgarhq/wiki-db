@@ -198,6 +198,7 @@ impl WikiDb {
         deadline: Deadline,
     ) -> Result<UpdateWikiPageResponse, Failure> {
         let mut held = txn::acquire(&self.pool, deadline).await?;
+        let ceiling = held.ceiling();
         let mut tx = held.begin_write(deadline).await?;
         // 1. THE CLAIM COMES FIRST, so a replay answers before the CAS below
         // runs against a version the first attempt already moved.
@@ -211,6 +212,11 @@ impl WikiDb {
         };
 
         // 2. The CAS: the page's only row lock.
+        // THE SECOND LOCK WAIT: re-armed from what is left (ADR-1919 (3)).
+        // The statements after it wait on nothing another session holds: the
+        // version row's key is this page's new version, under this page's
+        // lock, and `record` updates the claim row this transaction took.
+        txn::Held::relock(&mut tx, deadline, ceiling).await?;
         let mut query =
             Builder::new("UPDATE wiki_page SET version = version + 1, updated_at = now()");
         query.push(", updated_by = ");
@@ -273,6 +279,7 @@ impl WikiDb {
         deadline: Deadline,
     ) -> Result<DeleteWikiPageResponse, Failure> {
         let mut held = txn::acquire(&self.pool, deadline).await?;
+        let ceiling = held.ceiling();
         let mut tx = held.begin_write(deadline).await?;
         if let Some(original) = cas.claim(&mut tx).await? {
             tx.rollback().await.map_err(engine)?;
@@ -283,6 +290,8 @@ impl WikiDb {
             return Err(refused());
         };
 
+        // THE SECOND LOCK WAIT, as in `update_once`.
+        txn::Held::relock(&mut tx, deadline, ceiling).await?;
         let mut query = Builder::new("UPDATE wiki_page SET deleted_at = now()");
         cas.push_where(&mut query, version);
         let done = query.build().execute(&mut *tx).await.map_err(engine)?;
