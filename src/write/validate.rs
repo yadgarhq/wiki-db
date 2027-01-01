@@ -117,7 +117,20 @@ fn assigned_by_wiki_db(meta: &Meta) -> Result<(), Status> {
 /// columns' widths: an oversize value would otherwise reach the claim table
 /// and answer `INTERNAL`. W4's update and delete run it too, and so does
 /// `sql::scope_of`, which every RPC calls before it takes a connection.
+///
+/// DEMAND WHAT YOU READ (ADR-1921, stated in common.proto `Scope` since proto
+/// v21.0.0): every RPC reads `user_id` (the owner arm, the owner stamp, the
+/// claim key), so an empty one is refused, or every empty-user caller would
+/// share one identity. An empty `team_ids` entry would match a `team_id = ''`
+/// row, and every `project_ids` entry is bound into `project_id IN (...)`, so
+/// each is a project URN. An empty `project_id` is not refused: a page may
+/// have no project, and the proto states that refusal for task-db alone.
 pub fn scope_widths(scope: &Scope) -> Result<(), Status> {
+    if scope.user_id.is_empty() {
+        return Err(Status::invalid_argument(
+            "scope.user_id is required and is attested by the gateway",
+        ));
+    }
     width("scope.user_id", &scope.user_id, 64)?;
     width("scope.project_id", &scope.project_id, 255)?;
     width("scope.request_id", &scope.request_id, MAX_REQUEST_ID)?;
@@ -129,13 +142,30 @@ pub fn scope_widths(scope: &Scope) -> Result<(), Status> {
         )));
     }
     for team in &scope.team_ids {
+        if team.is_empty() {
+            return Err(Status::invalid_argument(
+                "scope.team_ids holds an empty entry; every entry is a team id",
+            ));
+        }
         width("scope.team_ids", team, MAX_TEAM_ID)?;
     }
     for project in &scope.project_ids {
+        // Only the prefix is checked, as task-db does: the proto states the
+        // prefix, not the id after it.
+        if !project.starts_with(PROJECT_URN_PREFIX) {
+            return Err(Status::invalid_argument(format!(
+                "scope.project_ids holds an entry that is not a project id starting with \
+                 \"{PROJECT_URN_PREFIX}\""
+            )));
+        }
         width("scope.project_ids", project, 255)?;
     }
     Ok(())
 }
+
+/// The prefix of a project URN, `yadgar:project:<uuid>` (common.proto,
+/// ADR-1781).
+const PROJECT_URN_PREFIX: &str = "yadgar:project:";
 
 /// The visibility to store.
 ///
