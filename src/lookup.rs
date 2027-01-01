@@ -20,11 +20,10 @@
 //! deleted, which is the case this RPC exists for. A miss reveals only that
 //! this caller never claimed this key in this project.
 //!
-//! **THE DECISION IS A LOCAL COPY OF THE STORE'S RULE, NOT OF ITS CLAIM
-//! CODE.** `yadgar_store::idem`'s `decide` is private, and #1167 keeps the
-//! store unchanged in W4. [`decide`] applies the same rule to a request that
-//! carries no store digest: the rpc first, then the caller fingerprints when
-//! the claim stores one. The refusal texts are the store's own constants.
+//! **THE DECISION IS THE STORE'S.** `yadgar_store::idem::decide_lookup`
+//! (yaadgaar #1167) applies the claim rule to a request that carries no store
+//! digest: the rpc first, then the caller fingerprints when the claim stores
+//! one. The refusal texts are the store's own constants.
 //!
 //! **A MISS IS OK WITH THE ONEOF UNSET**, never an error status.
 
@@ -103,8 +102,9 @@ impl WikiDb {
     }
 }
 
-/// Decide a recorded claim against a lookup: refuse it, or return the outcome
-/// exactly as recorded.
+/// Decide a recorded claim against a lookup with the store's rule
+/// (`idem::decide_lookup`): refuse it, or return the outcome exactly as
+/// recorded.
 ///
 /// The rpc first: decoding a stored `CreateWikiPageResponse` as a
 /// `DeleteWikiPageResponse` would succeed and mean nothing. Then the caller
@@ -113,16 +113,27 @@ impl WikiDb {
 /// store digest, as task-db's does not.
 fn decide<T: Message + Default>(row: Recorded, rpc: &str, caller: &[u8; 32]) -> Result<T, Status> {
     let (stored_rpc, response, stored_caller) = row;
-    if stored_rpc != rpc {
-        return Err(Status::invalid_argument(idem::DIFFERENT_OPERATION));
-    }
-    if stored_caller.is_some_and(|stored| stored.as_slice() != caller.as_slice()) {
-        return Err(Status::invalid_argument(idem::DIFFERENT_REQUEST));
-    }
+    let response =
+        match idem::decide_lookup(&stored_rpc, response, stored_caller.as_deref(), rpc, caller) {
+            idem::Claimed::Replay(response) => response,
+            idem::Claimed::DifferentOperation => {
+                return Err(Status::invalid_argument(idem::DIFFERENT_OPERATION))
+            }
+            idem::Claimed::Differs => {
+                return Err(Status::invalid_argument(idem::DIFFERENT_REQUEST))
+            }
+            // `decide_lookup` never answers Fresh: a miss returned above.
+            idem::Claimed::Fresh => return Err(internal_fresh()),
+        };
     T::decode(response.as_slice()).map_err(|e| {
         tracing::error!(error = %e, "wiki-db stored a claim it cannot decode");
         Status::internal("storage error")
     })
+}
+
+fn internal_fresh() -> Status {
+    tracing::error!("idem::decide_lookup answered Fresh for a stored claim");
+    Status::internal("storage error")
 }
 
 #[cfg(test)]
