@@ -137,3 +137,35 @@ async fn every_rpc_is_served_and_refuses_a_request_with_no_scope() {
         assert!(status.message().contains("scope"), "{rpc}: {status:?}");
     }
 }
+
+/// Proto v21.0.0 declares W8's two reads; this build answers them
+/// `UNIMPLEMENTED` with its own text, naming the RPC, and reads nothing.
+#[tokio::test]
+async fn the_two_w8_reads_are_declared_and_answer_unimplemented() {
+    let channel = serve().await;
+    let answers = [
+        (
+            "SearchWikiPages",
+            call(
+                &channel,
+                "SearchWikiPages",
+                SearchWikiPagesRequest::default(),
+            )
+            .await,
+        ),
+        (
+            "GetWikiPageSection",
+            call(
+                &channel,
+                "GetWikiPageSection",
+                GetWikiPageSectionRequest::default(),
+            )
+            .await,
+        ),
+    ];
+    for (rpc, status) in &answers {
+        assert_eq!(status.code(), Code::Unimplemented, "{rpc}: {status:?}");
+        assert!(status.message().contains(rpc), "{rpc}: {status:?}");
+        assert!(status.message().contains("W8"), "{rpc}: {status:?}");
+    }
+}

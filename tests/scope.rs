@@ -227,7 +227,7 @@ async fn a_read_set_without_the_scope_project_or_over_1024_is_refused() {
     );
     let mut s = s1();
     s.project_ids = (0..1025)
-        .map(|i| format!("p{i}"))
+        .map(|i| format!("yadgar:project:p{i}"))
         .chain([P_A.to_string()])
         .collect();
     let status = world.list(&s, 0, "").await.expect_err("1,026 ids");
@@ -235,7 +235,7 @@ async fn a_read_set_without_the_scope_project_or_over_1024_is_refused() {
     assert!(status.message().contains("1026"), "{status:?}");
     let mut s = s1();
     s.project_ids = (0..1023)
-        .map(|i| format!("p{i}"))
+        .map(|i| format!("yadgar:project:p{i}"))
         .chain([P_A.to_string()])
         .collect();
     world.list(&s, 0, "").await.expect("1,024 ids");

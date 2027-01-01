@@ -5,6 +5,7 @@ use crate::pb::yadgar::common::v1::{Scope, ScopeProjectClass, Visibility};
 
 fn scope(project: &str, class: i32) -> Scope {
     Scope {
+        user_id: "yadgar:user:u".into(),
         project_id: project.into(),
         project_class: class,
         ..Default::default()
@@ -95,7 +96,7 @@ fn scope_fields_at_their_bounds_are_accepted() {
         s.request_id = "r".repeat(128);
         s.instance_id = "i".repeat(128);
         s.project_id = "p".repeat(255);
-        s.project_ids = vec!["p".repeat(255); 3];
+        s.project_ids = vec![format!("yadgar:project:{}", "p".repeat(240)); 3];
     });
     assert!(scope_widths(&s).is_ok());
 }
@@ -121,7 +122,7 @@ fn each_scope_field_one_past_its_bound_is_refused_naming_the_field() {
         ),
         (
             "scope.project_ids",
-            bounded(|s| s.project_ids = vec!["p".repeat(256)]),
+            bounded(|s| s.project_ids = vec![format!("yadgar:project:{}", "p".repeat(241))]),
         ),
         // Code points, not bytes: 64 two-byte characters fit, 65 do not.
         (

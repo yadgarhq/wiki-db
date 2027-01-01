@@ -144,7 +144,10 @@ async fn an_over_bound_scope_field_is_refused_before_any_database_work() {
         (
             "scope.project_ids",
             Scope {
-                project_ids: vec!["yadgar:project:p".into(), "p".repeat(256)],
+                project_ids: vec![
+                    "yadgar:project:p".into(),
+                    format!("yadgar:project:{}", "p".repeat(241)),
+                ],
                 ..scope()
             },
         ),

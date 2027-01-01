@@ -250,4 +250,55 @@ impl WikiDbService for WikiDb {
         .await
         .map(Response::new)
     }
+
+    async fn search_wiki_pages(
+        &self,
+        request: Request<SearchWikiPagesRequest>,
+    ) -> Result<Response<SearchWikiPagesResponse>, Status> {
+        let req = request.into_inner();
+        let call = Call::start(
+            SERVICE,
+            "SearchWikiPages",
+            Kind::Read,
+            tel_scope(&req.scope),
+        );
+        call.run(
+            async move { not_built("SearchWikiPages") },
+            |r: &SearchWikiPagesResponse| envelope(r, r.hits.len() as u32),
+            status_name,
+        )
+        .await
+        .map(Response::new)
+    }
+
+    async fn get_wiki_page_section(
+        &self,
+        request: Request<GetWikiPageSectionRequest>,
+    ) -> Result<Response<GetWikiPageSectionResponse>, Status> {
+        let req = request.into_inner();
+        let call = Call::start(
+            SERVICE,
+            "GetWikiPageSection",
+            Kind::Read,
+            tel_scope(&req.scope),
+        );
+        call.run(
+            async move { not_built("GetWikiPageSection") },
+            |r: &GetWikiPageSectionResponse| envelope(r, 1),
+            status_name,
+        )
+        .await
+        .map(Response::new)
+    }
+}
+
+/// The two W8 reads (`SearchWikiPages`, `GetWikiPageSection`; yaadgaar 788)
+/// that proto v21.0.0 declares and this build does not serve yet. Each answers
+/// `UNIMPLEMENTED` and reads nothing, not even the scope: the answer a server
+/// gave for these paths before it vendored v21.0.0, so the wire does not move.
+/// The handler still opens its `Call` (D67), so a call to it is recorded.
+fn not_built<T>(rpc: &str) -> Result<T, Status> {
+    Err(Status::unimplemented(format!(
+        "{rpc} is not served by this wiki-db build: W8 (yaadgaar 788) is not built yet"
+    )))
 }
