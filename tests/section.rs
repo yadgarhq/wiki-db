@@ -66,7 +66,12 @@ async fn a_section_reads_the_current_version() {
 #[tokio::test]
 async fn out_of_reach_deleted_and_unknown_anchor_are_one_not_found() {
     let world = World::fresh("wiki_db_section_not_found").await;
-    let private = world.created(&s1(), page("Private", CONTENT)).await;
+    let private = world
+        .created(
+            &s1(),
+            with_visibility(page("Private", CONTENT), Visibility::Private, ""),
+        )
+        .await;
     let deleted = world.created(&s1(), page("Deleted", CONTENT)).await;
     world.delete(&s1(), &deleted, 1).await.expect("delete");
 

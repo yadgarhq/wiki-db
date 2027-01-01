@@ -487,7 +487,9 @@ impl World {
     }
 }
 
-/// A page titled `title` with `content`, PRIVATE, no tags.
+/// A page titled `title` with `content`, no tags and no `meta`: the create
+/// picks its visibility (PROJECT under `S1`'s ORG class with a project). A
+/// test that needs PRIVATE says so with [`with_visibility`].
 pub fn page(title: &str, content: &str) -> WikiPage {
     WikiPage {
         title: title.into(),
