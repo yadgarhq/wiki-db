@@ -125,6 +125,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # dev dependency until W3; `tests/chart_request_deadline.rs` still reads
 # `min_request_timeout()` back from it.
 yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.5" }
+# THE BACKFILL'S GAUGE (W9): `yadgar_wiki_db_unchunked_pages`, set through the
+# `metrics` facade the exporter `yadgar-telemetry` installs already records.
+# The same major the lock file already holds by way of `yadgar-lifecycle`, so
+# no new crate enters the tree.
+metrics = "0.25"
 # `yadgar:wiki:<uuidv7>` (D42): time-ordered, so the keyset on `id` is
 # creation order. The same crate and feature memory-db uses.
 uuid = { version = "1", features = ["v7"] }

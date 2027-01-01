@@ -21,6 +21,8 @@ pub fn migrations() -> Result<MigrationSet, MigrationError> {
         create_wiki_page(),
         create_wiki_page_version(),
         wiki_write_claim(),
+        create_wiki_page_chunk(),
+        wiki_page_chunk_bm25(),
     ])
 }
 
@@ -132,5 +134,70 @@ fn wiki_write_claim() -> Migration {
                   PRIMARY KEY (project_id, user_id, idem_key)
               )"#
         .into(),
+    }
+}
+
+/// The chunks of each page's CURRENT version (W9; plan, Design "Chunks and
+/// search"; ADR-1679: "wiki-db keeps a chunk table for the current version of
+/// each page only"). ONE statement, so the argocd E4 classifier can judge it.
+///
+/// - Written in the page's own write transaction: each create or update
+///   deletes the page's rows and inserts the new version's (`crate::write`).
+///   So a row's `version` always equals its page's, and a search keeps only
+///   rows where it does.
+/// - `(page_id, ordinal)` is the key: `ordinal` counts from 0 in content
+///   order, and the chunk texts in ordinal order are the content.
+/// - `heading_level` is 0 before the first heading, else 1 to 6.
+/// - `heading_path` is a JSON array of the enclosing heading texts, outer
+///   first. `anchor` is the section's unique anchor, `''` before the first
+///   heading; `COLLATE "C"` as every key here (ADR-1808), since a section read
+///   matches it byte for byte.
+/// - `text_sha256` is the SHA-256 of `text`, the changed-chunk key a later
+///   re-embed reads (D17).
+/// - `search_text` is the page title, the heading path and the chunk text,
+///   one per line, so a title-only match finds the page. The BM25 index
+///   (migration 5) is on it.
+/// - **NO FOREIGN KEY** to `wiki_page`, as `wiki_page_version` has none: a
+///   foreign-key check would lock the page row, and W11's erasure deletes
+///   these rows before the page row.
+fn create_wiki_page_chunk() -> Migration {
+    Migration {
+        version: 4,
+        name: "create_wiki_page_chunk".into(),
+        sql: r#"CREATE TABLE wiki_page_chunk (
+                  page_id       VARCHAR(96)  COLLATE "C" NOT NULL,
+                  version       BIGINT       NOT NULL CHECK (version >= 1),
+                  ordinal       INTEGER      NOT NULL CHECK (ordinal >= 0),
+                  heading_level SMALLINT     NOT NULL CHECK (heading_level BETWEEN 0 AND 6),
+                  heading_path  JSONB        NOT NULL,
+                  anchor        TEXT         COLLATE "C" NOT NULL,
+                  text          TEXT         NOT NULL,
+                  text_sha256   BYTEA        NOT NULL CHECK (octet_length(text_sha256) = 32),
+                  search_text   TEXT         NOT NULL,
+                  PRIMARY KEY (page_id, ordinal)
+              )"#
+        .into(),
+    }
+}
+
+/// The pg_textsearch BM25 index `SearchWikiPages` scores with (ADR-1638,
+/// ADR-1679). The DDL is the pg_textsearch README's at the version P10b ships
+/// (1.6.1), as memory-db's migration 3.
+///
+/// - `text_config = 'english'`, memory-db's first choice (ADR-1825). ADR-1895's
+///   Persian normalisation is memory-db's rule and is not taken here; a change
+///   of language is a new index, so a new migration.
+/// - THE INDEX ONLY. The `pg_textsearch` extension is the chart's to create
+///   (ADR-1821): the app role is not a superuser. The boot requires
+///   `fulltext-bm25` before it migrates, so a database without the extension
+///   is refused naming it, never half-migrated.
+/// - The name is [`crate::search::BM25_INDEX`]: `to_bm25query` takes it.
+fn wiki_page_chunk_bm25() -> Migration {
+    Migration {
+        version: 5,
+        name: "wiki_page_chunk_bm25".into(),
+        sql: "CREATE INDEX wiki_page_chunk_bm25 ON wiki_page_chunk USING bm25 (search_text) \
+              WITH (text_config = 'english')"
+            .into(),
     }
 }

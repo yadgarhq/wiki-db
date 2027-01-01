@@ -2738,6 +2738,7 @@ dependencies = [
 name = "yadgar-wiki-db"
 version = "0.1.0"
 dependencies = [
+ "metrics",
  "prost",
  "prost-types",
  "rcgen",

@@ -117,6 +117,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // shows the loaded leaf ageing out.
     tls_inputs.export_not_after();
 
+    // W9's chunk backfill, after the exporter so its gauge is seen; never awaited.
+    tokio::spawn(yadgar_wiki_db::backfill::on_boot(pool.clone()));
+
     let addr: SocketAddr = parse_listen_addr("LISTEN", &env_required("LISTEN")?)?;
 
     // ARMED BEFORE THE SERVER IS SPAWNED, and that ordering is the fix rather
@@ -413,6 +416,7 @@ async fn probe_and_migrate(
         .map_err(|e| e.to_string())?;
     tracing::info!(
         required = %engine::required_names(),
+        extensions = engine::REQUIRED_EXTENSIONS,
         "engine satisfies the required capabilities"
     );
 

@@ -10,8 +10,9 @@
 //! version it saw. What identity cannot tell — whether THIS database has the
 //! `vector` and `pg_textsearch` extensions — `yadgar-store`'s
 //! `probe::pg::probe_into` asks on the same connection, recording each as
-//! `Determination::Probed`. W2 requires neither: both are recorded, and W9
-//! adds `fulltext-bm25` with the chunk index.
+//! `Determination::Probed`. W9 requires `fulltext-bm25`: migration 5 builds
+//! the chunk table's `bm25` index and `SearchWikiPages` scores with it.
+//! `vector` is recorded and not required.
 
 use sqlx::{Connection, PgConnection};
 use yadgar_store::capability::{Capability, CapabilityReport, CapabilitySet, Determination};
@@ -26,11 +27,21 @@ pub const MIN_SERVER_VERSION_NUM: i64 = 170_000; // ADR-0569-EXCEPTION(CC): rule
 
 /// What this module needs of its engine (D69).
 ///
-/// Not `vector`, not `fulltext-bm25`: W2 boots on a server without either
-/// extension (plan, W2). W9 adds `fulltext-bm25` with the chunk index.
+/// `fulltext-bm25` from W9: migration 5 builds the chunk table's `bm25` index,
+/// and `SearchWikiPages` scores with pg_textsearch. Not `vector`: no wiki-db
+/// column holds one.
 pub fn required() -> CapabilitySet {
-    CapabilitySet::from([Capability::Transactions, Capability::RowLocking])
+    CapabilitySet::from([
+        Capability::Transactions,
+        Capability::RowLocking,
+        Capability::FullTextBm25,
+    ])
 }
+
+/// The PostgreSQL extensions behind [`required`], as the boot log names them
+/// (W9): an operator greps the line for the extension to create, not for the
+/// capability's name.
+pub const REQUIRED_EXTENSIONS: &str = "pg_textsearch";
 
 /// [`required`] as the boot log writes it: comma-separated, in the set's own
 /// order, so an operator can grep the line.
@@ -123,23 +134,24 @@ pub async fn check(config: &PgPoolConfig, secret: &Secret) -> Result<CapabilityR
 mod tests {
     use super::*;
 
-    /// W2 boots on a server with neither extension (plan, W2: "the boot log
-    /// names no required extension").
+    /// W9 requires `fulltext-bm25` and not `vector`.
     #[test]
-    fn w2_requires_neither_vector_nor_bm25() {
+    fn w9_requires_fulltext_bm25_and_not_vector() {
         let required = required();
+        assert!(required.contains(Capability::FullTextBm25));
         assert!(!required.contains(Capability::Vector));
-        assert!(!required.contains(Capability::FullTextBm25));
-        assert_eq!(required_names(), "transactions,row-locking");
+        assert_eq!(required_names(), "transactions,fulltext-bm25,row-locking");
+        assert_eq!(REQUIRED_EXTENSIONS, "pg_textsearch");
     }
 
-    /// Identity alone satisfies W2: no probed capability is required.
+    /// Identity alone never satisfies W9: `fulltext-bm25` is probed, never
+    /// asserted, so an asserted-only report names it as the gap.
     #[test]
-    fn postgresql_17_identity_satisfies_what_w2_requires() {
+    fn identity_alone_does_not_satisfy_w9() {
         let report = asserted("17.12", 170_012).expect("17 is supported");
-        report.satisfies(&required()).expect("satisfied");
         assert!(!report.offers(Capability::FullTextBm25), "never asserted");
-        assert!(!report.offers(Capability::Vector), "never asserted");
+        let err = report.satisfies(&required()).expect_err("bm25 is probed");
+        assert!(err.to_string().contains("fulltext-bm25"), "{err}");
     }
 
     /// The boundary, both sides: 17.0 runs, 16.x does not.

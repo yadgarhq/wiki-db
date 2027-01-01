@@ -136,6 +136,8 @@ impl World {
                 .await
                 .expect("ddl");
         }
+        root.close().await.expect("close");
+        create_extensions(name, &EXTENSIONS).await;
         let mut options = sqlx::postgres::PgPoolOptions::new().max_connections(max_connections);
         if let Some(ceiling) = ceiling {
             options = options.acquire_timeout(ceiling);
@@ -154,6 +156,37 @@ impl World {
             applied,
         }
     }
+}
+
+/// The extensions the chart creates (ADR-1821): pg_textsearch from W9.
+pub const EXTENSIONS: [&str; 1] = ["pg_textsearch"];
+
+/// `CREATE EXTENSION` for each of `extensions` in the per-test database
+/// `name`.
+///
+/// The CHART creates the extensions in a real deployment (ADR-1821), never a
+/// migration, so a test stands in for the chart here. Migration 5's `bm25`
+/// index and the boot's `fulltext-bm25` requirement need pg_textsearch. The CI
+/// engine preloads pg_textsearch and the test DSN is a superuser.
+pub async fn create_extensions(name: &str, extensions: &[&str]) {
+    assert_test_db_name(name);
+    let mut conn = sqlx::PgConnection::connect(&format!("{}/{name}", base()))
+        .await
+        .expect("connect to the per-test database");
+    for extension in extensions {
+        assert!(
+            EXTENSIONS.contains(extension),
+            "{extension} is not one the chart creates"
+        );
+        // AUDIT: `extension` is one of the literals in EXTENSIONS, checked above.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE EXTENSION IF NOT EXISTS {extension}"
+        )))
+        .execute(&mut conn)
+        .await
+        .unwrap_or_else(|e| panic!("CREATE EXTENSION {extension}: the engine must carry it: {e}"));
+    }
+    conn.close().await.expect("close");
 }
 
 /// The migration lock as `main` builds it, with the chart's shipped wait.
@@ -266,8 +299,16 @@ fn parse_dsn(dsn: &str) -> (String, String, String, u16) {
 
 /// A throwaway database this process creates and the SPAWNED BINARY migrates
 /// into — `World::build`'s own DDL, without opening a pool here: the binary
-/// owns that pool, not this test.
+/// owns that pool, not this test. pg_textsearch is created, as the chart
+/// creates it.
 pub async fn fresh_boot_database(name: &str) {
+    fresh_boot_database_without_extension(name).await;
+    create_extensions(name, &EXTENSIONS).await;
+}
+
+/// The same database with NO pg_textsearch extension: what a boot that must
+/// be refused for want of it runs against.
+pub async fn fresh_boot_database_without_extension(name: &str) {
     assert_test_db_name(name);
     let mut root = sqlx::PgConnection::connect(&dsn())
         .await
