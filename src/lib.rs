@@ -14,6 +14,7 @@
 
 pub mod boot;
 pub mod bounds;
+pub mod chunk;
 pub mod history;
 pub mod lookup;
 pub mod project_arm;
@@ -21,6 +22,7 @@ pub mod read;
 pub mod rotate;
 pub mod rows;
 pub mod schema;
+pub mod section;
 pub mod service;
 pub mod setting;
 pub mod sql;
