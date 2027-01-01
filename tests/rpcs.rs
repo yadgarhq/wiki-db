@@ -1,4 +1,5 @@
-//! W4 serves all nine `WikiDbService` RPCs (W3 served four).
+//! W4 served nine `WikiDbService` RPCs (W3 served four); W9 adds
+//! `GetWikiPageSection`.
 //!
 //! **OVER THE WIRE, AND WITH THE SERVICE'S OWN MESSAGE.** A server that never
 //! registered `WikiDbService` answers `UNIMPLEMENTED` for every path, so each
@@ -130,29 +131,6 @@ async fn every_rpc_is_served_and_refuses_a_request_with_no_scope() {
             "LookupWrite",
             call(&channel, "LookupWrite", LookupWriteRequest::default()).await,
         ),
-    ];
-    assert_eq!(served.len(), 9, "WikiDbService declares nine RPCs");
-    for (rpc, status) in &served {
-        assert_eq!(status.code(), Code::InvalidArgument, "{rpc}: {status:?}");
-        assert!(status.message().contains("scope"), "{rpc}: {status:?}");
-    }
-}
-
-/// Proto v21.0.0 declares W8's two reads; this build answers them
-/// `UNIMPLEMENTED` with its own text, naming the RPC, and reads nothing.
-#[tokio::test]
-async fn the_two_w8_reads_are_declared_and_answer_unimplemented() {
-    let channel = serve().await;
-    let answers = [
-        (
-            "SearchWikiPages",
-            call(
-                &channel,
-                "SearchWikiPages",
-                SearchWikiPagesRequest::default(),
-            )
-            .await,
-        ),
         (
             "GetWikiPageSection",
             call(
@@ -163,9 +141,25 @@ async fn the_two_w8_reads_are_declared_and_answer_unimplemented() {
             .await,
         ),
     ];
-    for (rpc, status) in &answers {
-        assert_eq!(status.code(), Code::Unimplemented, "{rpc}: {status:?}");
-        assert!(status.message().contains(rpc), "{rpc}: {status:?}");
-        assert!(status.message().contains("W8"), "{rpc}: {status:?}");
+    assert_eq!(served.len(), 10, "W9 serves ten of the eleven RPCs");
+    for (rpc, status) in &served {
+        assert_eq!(status.code(), Code::InvalidArgument, "{rpc}: {status:?}");
+        assert!(status.message().contains("scope"), "{rpc}: {status:?}");
     }
+}
+
+/// Proto v21.0.0 declares `SearchWikiPages`; this build answers it
+/// `UNIMPLEMENTED` with its own text, naming the RPC and W9, and reads nothing.
+#[tokio::test]
+async fn search_is_declared_and_answers_unimplemented() {
+    let channel = serve().await;
+    let status = call(
+        &channel,
+        "SearchWikiPages",
+        SearchWikiPagesRequest::default(),
+    )
+    .await;
+    assert_eq!(status.code(), Code::Unimplemented, "{status:?}");
+    assert!(status.message().contains("SearchWikiPages"), "{status:?}");
+    assert!(status.message().contains("W9"), "{status:?}");
 }

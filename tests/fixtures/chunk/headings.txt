@@ -1,0 +1,20 @@
+# Level 1 heading
+Body text under level 1.
+
+## Level 2 heading
+Body text under level 2.
+
+### Level 3 heading
+Body text under level 3.
+
+#### Level 4 heading
+Body text under level 4.
+
+##### Level 5 heading
+Body text under level 5.
+
+###### Level 6 heading
+Body text under level 6.
+
+####### seven hashes is not a heading
+#no-space is not a heading

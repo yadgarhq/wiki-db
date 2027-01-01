@@ -466,3 +466,32 @@ impl World {
         );
     }
 }
+
+// ── W9: chunks, search and section reads ────────────────────────────────────
+
+impl World {
+    pub async fn section(
+        &self,
+        scope: &Scope,
+        id: &str,
+        anchor: &str,
+    ) -> Result<GetWikiPageSectionResponse, Status> {
+        self.db
+            .get_wiki_page_section(Request::new(GetWikiPageSectionRequest {
+                scope: Some(scope.clone()),
+                id: id.into(),
+                anchor: anchor.into(),
+            }))
+            .await
+            .map(|r| r.into_inner())
+    }
+}
+
+/// A page titled `title` with `content`, PRIVATE, no tags.
+pub fn page(title: &str, content: &str) -> WikiPage {
+    WikiPage {
+        title: title.into(),
+        content: content.into(),
+        ..Default::default()
+    }
+}

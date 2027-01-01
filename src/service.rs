@@ -3,8 +3,9 @@
 //! W3 serves `CreateWikiPage` and the three reads (`GetWikiPage`,
 //! `BatchGetWikiPages`, `ListWikiPages`). W4 serves `UpdateWikiPage`,
 //! `DeleteWikiPage`, the two history reads (`ListWikiPageVersions`,
-//! `GetWikiPageVersion`) and `LookupWrite` (`plans/the-wiki-module.md`). The
-//! operations live next door, in `write`, `read`, `history` and `lookup`,
+//! `GetWikiPageVersion`) and `LookupWrite`. W9 serves `GetWikiPageSection`
+//! (`plans/the-wiki-module.md`). The operations live next door, in `write`,
+//! `read`, `history`, `lookup` and `section`,
 //! because what a handler does HERE is read the caller's deadline, start a
 //! `Call`, hand off, and record what came back.
 //!
@@ -275,6 +276,7 @@ impl WikiDbService for WikiDb {
         &self,
         request: Request<GetWikiPageSectionRequest>,
     ) -> Result<Response<GetWikiPageSectionResponse>, Status> {
+        let deadline = Deadline::of(&request);
         let req = request.into_inner();
         let call = Call::start(
             SERVICE,
@@ -283,8 +285,8 @@ impl WikiDbService for WikiDb {
             tel_scope(&req.scope),
         );
         call.run(
-            async move { not_built("GetWikiPageSection") },
-            |r: &GetWikiPageSectionResponse| envelope(r, 1),
+            async move { self.section(req, deadline).await },
+            |r| envelope(r, 1),
             status_name,
         )
         .await
@@ -292,13 +294,14 @@ impl WikiDbService for WikiDb {
     }
 }
 
-/// The two W8 reads (`SearchWikiPages`, `GetWikiPageSection`; yaadgaar 788)
-/// that proto v21.0.0 declares and this build does not serve yet. Each answers
-/// `UNIMPLEMENTED` and reads nothing, not even the scope: the answer a server
-/// gave for these paths before it vendored v21.0.0, so the wire does not move.
-/// The handler still opens its `Call` (D67), so a call to it is recorded.
+/// `SearchWikiPages` (W8, yaadgaar 788), which proto v21.0.0 declares and
+/// this build does not serve yet: W9 (yaadgaar 789) builds it with the chunk
+/// table. It answers `UNIMPLEMENTED` and reads nothing, not even the scope: the
+/// answer a server gave for this path before it vendored v21.0.0, so the wire
+/// does not move. The handler still opens its `Call` (D67), so a call to it is
+/// recorded.
 fn not_built<T>(rpc: &str) -> Result<T, Status> {
     Err(Status::unimplemented(format!(
-        "{rpc} is not served by this wiki-db build: W8 (yaadgaar 788) is not built yet"
+        "{rpc} is not served by this wiki-db build: W9 (yaadgaar 789) is not built yet"
     )))
 }
