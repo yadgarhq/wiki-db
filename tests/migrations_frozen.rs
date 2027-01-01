@@ -15,7 +15,7 @@
 use yadgar_store::migrate::Migration;
 use yadgar_wiki_db::schema;
 
-const FROZEN: [(u64, &str, &str); 6] = [
+const FROZEN: [(u64, &str, &str); 7] = [
     (
         1,
         "create_wiki_page",
@@ -45,6 +45,11 @@ const FROZEN: [(u64, &str, &str); 6] = [
         6,
         "team_id_at_most_96",
         "57b10bbb262efbfdbf354f36e6fea2cbcc3163661ac000a282e4025fc72a5e12",
+    ),
+    (
+        7,
+        "forget_enqueued_at",
+        "9e95ce01761194e38ccbebc099f87d24392bc0816ed46aa39473d10630926587",
     ),
 ];
 

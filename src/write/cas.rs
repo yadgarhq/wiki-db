@@ -317,7 +317,11 @@ impl WikiDb {
 
         // THE SECOND LOCK WAIT, as in `update_once`.
         txn::Held::relock(&mut tx, deadline, ceiling).await?;
-        let mut query = Builder::new("UPDATE wiki_page SET deleted_at = now()");
+        // THE FORGET MARKER (WO10 (f2)) goes NULL in the SAME statement as
+        // the tombstone, so no committed delete has a stale marker: `wiki`'s
+        // forget loop lists it until graph has been told (`crate::forget`).
+        let mut query =
+            Builder::new("UPDATE wiki_page SET deleted_at = now(), forget_enqueued_at = NULL");
         cas.push_where(&mut query, version);
         let done = query.build().execute(&mut *tx).await.map_err(engine)?;
         if done.rows_affected() == 0 {

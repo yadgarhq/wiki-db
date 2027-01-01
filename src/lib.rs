@@ -9,7 +9,8 @@
 //! `CreateWikiPage` and the three reads (`GetWikiPage`, `BatchGetWikiPages`,
 //! `ListWikiPages`); W4 serves update, delete, the two history reads and
 //! `LookupWrite`; W9 keeps a chunk row set per page and serves search and
-//! section reads.
+//! section reads; the WO10 (f2) forget marker is listed and recorded for
+//! `wiki`'s forget loop (`forget`).
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +18,7 @@ pub mod backfill;
 pub mod boot;
 pub mod bounds;
 pub mod chunk;
+pub mod forget;
 pub mod history;
 pub mod lookup;
 pub mod project_arm;

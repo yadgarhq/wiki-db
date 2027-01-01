@@ -24,6 +24,7 @@ pub fn migrations() -> Result<MigrationSet, MigrationError> {
         create_wiki_page_chunk(),
         wiki_page_chunk_bm25(),
         team_id_at_most_96(),
+        forget_enqueued_at(),
     ])
 }
 
@@ -225,5 +226,30 @@ fn team_id_at_most_96() -> Migration {
         version: 6,
         name: "team_id_at_most_96".into(),
         sql: r#"ALTER TABLE wiki_page ALTER COLUMN team_id TYPE VARCHAR(96) COLLATE "C""#.into(),
+    }
+}
+
+/// The forget marker (wiki plan WO10 (f2), ADR-1918, yaadgaar #1505).
+///
+/// NULL until `wiki` records, through `RecordForgetEnqueued`, that graph was
+/// told to forget the page, or that it runs with graph enqueueing off
+/// (mark-only). Every delete sets it NULL in its own statement
+/// (`crate::write::cas`). W11's tombstone sweep erases no tombstone whose
+/// marker is NULL.
+///
+/// - The plan put the column in migration 1. Migration 1 had shipped without
+///   it and is frozen, so it is added here.
+/// - Every row, tombstones included, starts NULL. A tombstone from before this
+///   migration is listed by `ListPendingForgets` and marked by the first loop
+///   tick, as any other.
+/// - ONE `ADD COLUMN`, nullable with no default, so PostgreSQL rewrites no row
+///   and argocd E4 (ADR-1099) admits it.
+/// - No index. `ListPendingForgets` walks the primary key in `id` order; a
+///   partial index is a later migration if the tombstone count ever needs one.
+fn forget_enqueued_at() -> Migration {
+    Migration {
+        version: 7,
+        name: "forget_enqueued_at".into(),
+        sql: "ALTER TABLE wiki_page ADD COLUMN forget_enqueued_at TIMESTAMPTZ NULL".into(),
     }
 }

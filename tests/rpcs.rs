@@ -156,3 +156,39 @@ async fn every_rpc_is_served_and_refuses_a_request_with_no_scope() {
         assert!(status.message().contains("scope"), "{rpc}: {status:?}");
     }
 }
+
+/// The forget-marker verbs (WO10 (f2), yaadgaar #1505) carry no Scope; they
+/// admit the `wiki-caller` leaf and no other. A cleartext call presents no
+/// leaf, so each answers PERMISSION_DENIED naming the leaf it wants, before
+/// the lazy pool is touched.
+#[tokio::test]
+async fn the_forget_marker_verbs_refuse_a_call_with_no_client_leaf() {
+    let channel = serve().await;
+    let served = [
+        (
+            "ListPendingForgets",
+            call(
+                &channel,
+                "ListPendingForgets",
+                ListPendingForgetsRequest::default(),
+            )
+            .await,
+        ),
+        (
+            "RecordForgetEnqueued",
+            call(
+                &channel,
+                "RecordForgetEnqueued",
+                RecordForgetEnqueuedRequest::default(),
+            )
+            .await,
+        ),
+    ];
+    for (rpc, status) in &served {
+        assert_eq!(status.code(), Code::PermissionDenied, "{rpc}: {status:?}");
+        assert!(
+            status.message().contains("wiki-caller"),
+            "{rpc}: {status:?}"
+        );
+    }
+}
