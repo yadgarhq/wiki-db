@@ -141,9 +141,9 @@ async fn insert_claim(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
 /// W2 criterion 1, and W9: migrations apply on an empty database and the four
 /// tables exist.
 #[tokio::test]
-async fn an_empty_database_boots_to_migration_5_with_the_four_tables() {
+async fn an_empty_database_boots_to_migration_6_with_the_four_tables() {
     let w = World::fresh("wiki_db_migration_boot").await;
-    assert_eq!(w.applied, 5, "migrations 1-5 apply, and no other");
+    assert_eq!(w.applied, 6, "migrations 1-6 apply, and no other");
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables \
          WHERE table_schema = current_schema() \

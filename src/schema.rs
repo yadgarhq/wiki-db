@@ -23,6 +23,7 @@ pub fn migrations() -> Result<MigrationSet, MigrationError> {
         wiki_write_claim(),
         create_wiki_page_chunk(),
         wiki_page_chunk_bm25(),
+        team_id_at_most_96(),
     ])
 }
 
@@ -199,5 +200,30 @@ fn wiki_page_chunk_bm25() -> Migration {
         sql: "CREATE INDEX wiki_page_chunk_bm25 ON wiki_page_chunk USING bm25 (search_text) \
               WITH (text_config = 'english')"
             .into(),
+    }
+}
+
+/// `wiki_page.team_id` holds every legal team id (yaadgaar #1523).
+///
+/// A team id is `yadgar:team:` plus a name of up to 63 characters: 75 code
+/// points. iam-db's `iam_team.id` and the `scope.team_ids` bound
+/// (`write::validate::MAX_TEAM_ID`) are 96. Migration 1 made this
+/// column 64, so a team whose name is longer than 52 characters could not own a
+/// TEAM page. 96, not 75: the column then holds every id the scope check
+/// admits, and a later change to the name rule needs no second migration.
+///
+/// - **`COLLATE "C"` IS RESTATED.** `ALTER COLUMN ... TYPE` without a COLLATE
+///   gives the column the new type's default collation, the database's. With
+///   the collation unchanged, a wider `varchar` is binary-coercible, so
+///   PostgreSQL rewrites no row and rebuilds no index (none names the column).
+/// - `NOT NULL` and `DEFAULT ''` are kept by the ALTER.
+/// - Every stored value is at most 64 code points and fits.
+/// - argocd E4 (ADR-1099) admits only `ADD COLUMN` among `ALTER TABLE`
+///   clauses, so the pin that carries this needs a hand pin.
+fn team_id_at_most_96() -> Migration {
+    Migration {
+        version: 6,
+        name: "team_id_at_most_96".into(),
+        sql: r#"ALTER TABLE wiki_page ALTER COLUMN team_id TYPE VARCHAR(96) COLLATE "C""#.into(),
     }
 }

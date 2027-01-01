@@ -354,9 +354,9 @@ async fn an_over_wide_scope_string_is_invalid_argument_not_internal() {
             .code(),
         Code::InvalidArgument
     );
-    let wide_team = with_visibility(runbook(), Visibility::Team, &"t".repeat(65));
+    let wide_team = with_visibility(runbook(), Visibility::Team, &"t".repeat(97));
     let mut s = s1();
-    s.team_ids.push("t".repeat(65));
+    s.team_ids.push("t".repeat(97));
     assert_eq!(
         world.create(&s, wide_team).await.unwrap_err().code(),
         Code::InvalidArgument

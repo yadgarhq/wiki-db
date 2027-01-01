@@ -70,7 +70,9 @@ pub fn create(scope: &Scope, page: &WikiPage) -> Result<Insert, Status> {
     assigned_by_wiki_db(&meta)?;
     bounds::page(page)?;
     no_nul("page.meta.team_id", &meta.team_id)?;
-    width("page.meta.team_id", &meta.team_id, 64)?;
+    // The scope bound, which the column matches since migration 6 (yaadgaar
+    // #1523): a TEAM page's team is one of `scope.team_ids`.
+    width("page.meta.team_id", &meta.team_id, MAX_TEAM_ID)?;
     scope_widths(scope)?;
     let visibility = visibility(scope, meta.visibility)?;
     team_rule(scope, visibility, &meta.team_id)?;
