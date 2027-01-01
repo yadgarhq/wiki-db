@@ -1,6 +1,7 @@
-//! D7's engine check against real servers (W2, ADR-1638): PostgreSQL 17 passes,
-//! a MariaDB server is refused naming the engine, and the boot log names no
-//! required capability among `vector` and `fulltext-bm25`.
+//! D7's engine check against real servers (W2, ADR-1638; W9): PostgreSQL 17
+//! with pg_textsearch passes and the boot log names `pg_textsearch` as
+//! required; without it the boot fails naming `pg_textsearch` (D69); a
+//! MariaDB server is refused naming the engine.
 
 mod support;
 
@@ -134,10 +135,13 @@ async fn a_closed_port_is_not_reported_as_a_wrong_engine() {
     assert!(matches!(err, BootError::Engine { .. }), "{err:?}");
 }
 
+/// W9: PostgreSQL 17 with pg_textsearch passes the check.
 #[tokio::test]
-async fn postgresql_17_without_extensions_passes_the_check() {
-    let (user, password, host, port, db) = parts();
-    let report = engine::check(&config(&host, port, &db, &user), &Secret::new(password))
+async fn postgresql_17_with_pg_textsearch_passes_the_check() {
+    let name = "wiki_db_boot_check_bm25";
+    support::fresh_boot_database(name).await;
+    let (user, password, host, port, _) = parts();
+    let report = engine::check(&config(&host, port, name, &user), &Secret::new(password))
         .await
         .expect("PostgreSQL 17 passes the engine check");
     report
@@ -145,11 +149,28 @@ async fn postgresql_17_without_extensions_passes_the_check() {
         .expect("the required capabilities");
 }
 
-/// The boot log, from the real binary against the real server: the check
-/// passes and the line names `transactions,row-locking`, neither `vector` nor
-/// `fulltext-bm25`.
+/// W9: without pg_textsearch the report does not satisfy what this module
+/// requires, and the refusal names `pg_textsearch` (D69).
 #[tokio::test]
-async fn the_boot_log_names_no_extension_capability() {
+async fn postgresql_17_without_pg_textsearch_is_refused_naming_it() {
+    let name = "wiki_db_boot_check_no_bm25";
+    support::fresh_boot_database_without_extension(name).await;
+    let (user, password, host, port, _) = parts();
+    let report = engine::check(&config(&host, port, name, &user), &Secret::new(password))
+        .await
+        .expect("the engine itself is PostgreSQL 17");
+    let err = report
+        .satisfies(&engine::required())
+        .expect_err("fulltext-bm25 is required");
+    let message = err.to_string();
+    assert!(message.contains("pg_textsearch"), "{message}");
+    assert!(message.contains("fulltext-bm25"), "{message}");
+}
+
+/// W9 criterion: the boot log, from the real binary against the real server,
+/// names `pg_textsearch` as required.
+#[tokio::test]
+async fn the_boot_log_names_pg_textsearch_as_required() {
     let name = "wiki_db_boot_log";
     support::fresh_boot_database(name).await;
     let dir = std::env::temp_dir().join(format!("wiki-db-boot-log-{}", std::process::id()));
@@ -165,9 +186,33 @@ async fn the_boot_log_names_no_extension_capability() {
     booted.terminate();
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert!(line.contains("transactions,row-locking"), "{line}");
+    assert!(line.contains("pg_textsearch"), "{line}");
+    assert!(
+        line.contains("transactions,fulltext-bm25,row-locking"),
+        "{line}"
+    );
     assert!(!line.contains("vector"), "{line}");
-    assert!(!line.contains("fulltext-bm25"), "{line}");
+}
+
+/// W9 criterion: the real binary on a database without pg_textsearch exits
+/// non-zero before it listens, and what it writes names `pg_textsearch`.
+#[tokio::test]
+async fn the_binary_refuses_to_boot_without_pg_textsearch() {
+    let name = "wiki_db_boot_no_bm25";
+    support::fresh_boot_database_without_extension(name).await;
+    let dir = std::env::temp_dir().join(format!("wiki-db-boot-no-bm25-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let password_file = dir.join("password");
+    let vars = support::boot_cleartext_env(name, &password_file);
+
+    let mut booted = support::Booted::start(&vars);
+    let status = booted.wait_for_exit("on the missing extension", support::BOOT_DEADLINE);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(!status.success(), "{}", support::describe(Some(status)));
+    let seen = booted.seen().join("\n");
+    assert!(seen.contains("pg_textsearch"), "{seen}");
+    assert!(!seen.contains("wiki-db listening"), "{seen}");
 }
 
 /// The engine check takes the pool's own options: a config the pool would
