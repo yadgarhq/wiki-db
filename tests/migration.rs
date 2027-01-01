@@ -141,9 +141,9 @@ async fn insert_claim(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
 /// W2 criterion 1, and W9: migrations apply on an empty database and the four
 /// tables exist.
 #[tokio::test]
-async fn an_empty_database_boots_to_migration_5_with_the_four_tables() {
+async fn an_empty_database_boots_to_migration_6_with_the_four_tables() {
     let w = World::fresh("wiki_db_migration_boot").await;
-    assert_eq!(w.applied, 5, "migrations 1-5 apply, and no other");
+    assert_eq!(w.applied, 6, "migrations 1-6 apply, and no other");
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables \
          WHERE table_schema = current_schema() \
@@ -555,12 +555,12 @@ async fn a_second_migrate_applies_nothing() {
     )
     .await
     .expect("migrate again");
-    assert_eq!(again, 5);
+    assert_eq!(again, 6);
 }
 
 /// No migration creates an extension (the chart does, ADR-1821), and only
-/// migrations 4 and 5 are W9's: migrations 1 to 3 hold no chunk table and no
-/// text index (plan, Schema 5).
+/// migrations 4 and 5 are W9's: migrations 1 to 3 and 6 hold no chunk table
+/// and no text index (plan, Schema 5).
 #[test]
 fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
     let set = yadgar_wiki_db::schema::migrations().expect("set");
@@ -573,8 +573,8 @@ fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
             m.version
         );
         let w9 = sql.contains("WIKI_PAGE_CHUNK") || sql.contains("USING BM25");
-        assert_eq!(w9, m.version >= 4, "migration {}", m.version);
+        assert_eq!(w9, (4..=5).contains(&m.version), "migration {}", m.version);
         seen += 1;
     }
-    assert_eq!(seen, 5, "the scan read every migration");
+    assert_eq!(seen, 6, "the scan read every migration");
 }
