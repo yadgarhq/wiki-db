@@ -141,9 +141,9 @@ async fn insert_claim(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
 /// W2 criterion 1, and W9: migrations apply on an empty database and the four
 /// tables exist.
 #[tokio::test]
-async fn an_empty_database_boots_to_migration_6_with_the_four_tables() {
+async fn an_empty_database_boots_to_migration_7_with_the_four_tables() {
     let w = World::fresh("wiki_db_migration_boot").await;
-    assert_eq!(w.applied, 6, "migrations 1-6 apply, and no other");
+    assert_eq!(w.applied, 7, "migrations 1-7 apply, and no other");
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables \
          WHERE table_schema = current_schema() \
@@ -555,11 +555,11 @@ async fn a_second_migrate_applies_nothing() {
     )
     .await
     .expect("migrate again");
-    assert_eq!(again, 6);
+    assert_eq!(again, 7);
 }
 
 /// No migration creates an extension (the chart does, ADR-1821), and only
-/// migrations 4 and 5 are W9's: migrations 1 to 3 and 6 hold no chunk table
+/// migrations 4 and 5 are W9's: migrations 1 to 3, 6 and 7 hold no chunk table
 /// and no text index (plan, Schema 5).
 #[test]
 fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
@@ -576,5 +576,30 @@ fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
         assert_eq!(w9, (4..=5).contains(&m.version), "migration {}", m.version);
         seen += 1;
     }
-    assert_eq!(seen, 6, "the scan read every migration");
+    assert_eq!(seen, 7, "the scan read every migration");
+}
+
+/// WO10 (f2), yaadgaar #1505: migration 7 adds `wiki_page.forget_enqueued_at`,
+/// a nullable `timestamp with time zone`, and a row inserted without it holds
+/// NULL.
+#[tokio::test]
+async fn forget_enqueued_at_is_a_nullable_timestamptz_that_starts_null() {
+    let w = World::fresh("wiki_db_migration_forget_marker").await;
+    let (data_type, nullable): (String, String) = sqlx::query_as(
+        "SELECT data_type::text, is_nullable::text FROM information_schema.columns \
+         WHERE table_schema = current_schema() AND table_name = 'wiki_page' \
+         AND column_name = 'forget_enqueued_at'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .expect("the column exists");
+    assert_eq!(data_type, "timestamp with time zone");
+    assert_eq!(nullable, "YES");
+    insert_page(&w.pool, "m7", "n").await.expect("insert");
+    let null: bool =
+        sqlx::query_scalar("SELECT forget_enqueued_at IS NULL FROM wiki_page WHERE id = 'm7'")
+            .fetch_one(&w.pool)
+            .await
+            .expect("read");
+    assert!(null);
 }
