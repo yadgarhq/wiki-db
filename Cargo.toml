@@ -66,7 +66,7 @@ tonic-prost = "0.14"
 prost = "0.14"
 prost-types = "0.14"
 # The shared instrumentation seam (D67), pinned by release tag like every in-org crate.
-yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.6", features = ["grpc"] }
+yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.8", features = ["grpc"] }
 # WHICH SIGNALS END THIS PROCESS, decided once for the estate rather than once
 # per repository (ADR-0526's pin, D19's rule). `boot::shutdown` was the fifth
 # copy of one function and the only one that did not match the other four, which
@@ -135,10 +135,10 @@ metrics = "0.25"
 # 40P01/55P03 policy, the metrics and the shutdown. `src/sweep.rs` supplies only
 # the statements, the specs and the page cap. `postgres` is its PostgreSQL arm
 # (stage BCP). The crate's own `Cargo.toml` says 0.1.0 at every tag; the tag is
-# what pins it. v0.1.10 depends on `yadgar-store` v0.9.7, so the lock holds two
+# what pins it. v0.1.11 depends on `yadgar-store` v0.9.7, so the lock holds two
 # store packages until a sweep tag moves to v0.9.8; memory-db's lock holds two
 # as well, and `deny.toml` warns on a duplicate, never refuses it.
-yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.10", features = [
+yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.11", features = [
   "postgres",
 ] }
 # `yadgar:wiki:<uuidv7>` (D42): time-ordered, so the keyset on `id` is
@@ -163,7 +163,7 @@ rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"]
 
 # `yadgar-sweep`'s `Hooks` (run after a batch, so a test can stop a pass after
 # its first batch). A dev-dependency's features never reach the shipped tree.
-yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.10", features = [
+yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.11", features = [
   "postgres",
   "test-support",
 ] }

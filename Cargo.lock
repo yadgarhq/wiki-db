@@ -2241,6 +2241,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tonic-types"
+version = "0.14.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f68be3fbf54710917e84ef13628b1ac0fdf106947d95308633c7c3560f770b6"
+dependencies = [
+ "prost",
+ "prost-types",
+ "tonic",
+]
+
+[[package]]
 name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2743,7 +2754,7 @@ dependencies = [
 [[package]]
 name = "yadgar-sweep"
 version = "0.1.0"
-source = "git+https://github.com/yadgarhq/sweep.git?tag=v0.1.10#218e1ba8dcd37b07961291fbaa1eaa458aa50119"
+source = "git+https://github.com/yadgarhq/sweep.git?tag=v0.1.11#efbbf289f2cb1e4fab3bf00cab3ddb4bee30a0e3"
 dependencies = [
  "metrics",
  "sqlx",
@@ -2751,12 +2762,13 @@ dependencies = [
  "tokio",
  "tracing",
  "yadgar-store 0.1.0 (git+https://github.com/yadgarhq/store.git?tag=v0.9.7)",
+ "yadgar-telemetry",
 ]
 
 [[package]]
 name = "yadgar-telemetry"
 version = "0.1.0"
-source = "git+https://github.com/yadgarhq/telemetry.git?tag=v0.3.6#7cf0b844abb04a8ad7fbf4fb36e9b1a6af58ec5e"
+source = "git+https://github.com/yadgarhq/telemetry.git?tag=v0.3.8#329cc585fc37aae3406a0f25c7909a1aa1b473ba"
 dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
@@ -2767,6 +2779,7 @@ dependencies = [
  "thiserror",
  "tonic",
  "tonic-prost-build",
+ "tonic-types",
  "tracing",
 ]
 
