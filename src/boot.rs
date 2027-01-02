@@ -441,10 +441,31 @@ pub enum BootError {
         #[source]
         source: std::num::ParseIntError,
     },
+
+    /// A whole number outside its range: a sweep knob (wiki plan W11). It
+    /// names the variable, the chart key, the range and why.
+    #[error(
+        "{key} is {value}, outside {min}..={max}. Set the chart value {chart_key} inside \
+         that range: {why}"
+    )]
+    OutOfRange {
+        key: &'static str,
+        chart_key: &'static str,
+        value: u32,
+        min: u32,
+        max: u32,
+        why: &'static str,
+    },
 }
 
 mod lock;
 pub use lock::{migration_lock, MIGRATION_LOCK_TIMEOUT_CHART_KEY, MIGRATION_LOCK_TIMEOUT_KEY};
+mod retention;
+pub use retention::{
+    retention, Retention, CLAIM_DAYS_CHART_KEY, CLAIM_DAYS_KEY, CLAIM_DAYS_MAX, CLAIM_DAYS_MIN,
+    PAGES_PER_PASS_CHART_KEY, PAGES_PER_PASS_KEY, PAGES_PER_PASS_MAX, PAGES_PER_PASS_MIN,
+    TOMBSTONE_DAYS_CHART_KEY, TOMBSTONE_DAYS_KEY, TOMBSTONE_DAYS_MAX, TOMBSTONE_DAYS_MIN,
+};
 
 #[cfg(test)]
 mod tests;

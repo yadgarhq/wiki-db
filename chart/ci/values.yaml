@@ -37,3 +37,10 @@ tls:
 # `projectValidation.orgGrants` states.
 projectValidation:
   orgGrants: "counting"
+#
+# retention.claimDays and retention.tombstoneDays: wiki plan W11 (ADR-1841,
+# ADR-1721) gives neither window a default; the schema requires both and the
+# estate sets them. 30 is the window the plan's tests use.
+retention:
+  claimDays: 30
+  tombstoneDays: 30

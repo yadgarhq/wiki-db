@@ -278,6 +278,29 @@ database:
 # projectValidation:
 #   orgGrants: "enforcing"
 
+# THE SWEEP WINDOWS (wiki plan W11), and NO DEFAULT FOR EITHER KEY.
+#
+# `retention.claimDays` (ADR-1841) is the D9 claim replay window: a
+# `wiki_write` claim older than it is deleted, so a retry of that key after
+# the window is a new write. 2 to 3650. `retention.tombstoneDays` (ADR-1719
+# BGQ5, ADR-1721) is the tombstone window: a page deleted longer ago than it
+# is erased with its history and chunks, seeded or not, and no operator can
+# restore it. 1 to 3650. Each renders an environment variable the binary reads
+# with no default (ADR-0569), and `chart/values.schema.json` requires both.
+# The estate sets them; `chart/ci/values.yaml` states 30 for offline renders.
+#
+# retention:
+#   claimDays: 30
+#   tombstoneDays: 30
+
+# THE TOMBSTONE SWEEP'S PAGE CAP `N` (wiki plan W11): the pages one pass
+# erases at most. Batch tuning, as `wiki`'s `forgetLoop.batchSize`: a small
+# value only slows the erase. 1 to 10000. It renders
+# TOMBSTONE_SWEEP_PAGES_PER_PASS, which the binary reads with no default
+# (ADR-0569); the schema requires it.
+tombstoneSweep:
+  pagesPerPass: 100
+
 # THE OTHER TRANSPORT THIS POD HAS, and the one `database.sslMode` says nothing
 # about. `sslMode` decides how this pod reaches its ENGINE; this decides what
 # `wiki` gets when it reaches this pod. That hop carries every wiki page and

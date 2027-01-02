@@ -326,6 +326,16 @@ spec:
             - name: PROJECT_VALIDATION_ORG_GRANTS
               value: {{ .Values.projectValidation.orgGrants | quote }}
             {{- end }}
+            # THE SWEEP WINDOWS (wiki plan W11): no key in values.yaml, so
+            # `required` names the key when it is absent; the schema bounds
+            # each.
+            - name: RETENTION_CLAIM_DAYS
+              value: {{ required "retention.claimDays is the D9 claim replay window in days (2 to 3650). It has no default: set it (ADR-1841)" (dig "claimDays" nil (.Values.retention | default dict)) | int64 | quote }}
+            - name: RETENTION_TOMBSTONE_DAYS
+              value: {{ required "retention.tombstoneDays is the tombstone erase window in days (1 to 3650): a deleted page is erased after it. It has no default: set it (ADR-1721)" (dig "tombstoneDays" nil (.Values.retention | default dict)) | int64 | quote }}
+            # The tombstone sweep's page cap; values.yaml ships 100.
+            - name: TOMBSTONE_SWEEP_PAGES_PER_PASS
+              value: {{ required "tombstoneSweep.pagesPerPass is the tombstone sweep's page cap per pass (1 to 10000)" (dig "pagesPerPass" nil (.Values.tombstoneSweep | default dict)) | int64 | quote }}
             {{- if and (kindIs "map" .Values.tls) .Values.tls.enabled .Values.tls.clientCaSecret }}
             # THE AUTHORITY this listener checks a CLIENT certificate against
             # when `tls.clientAuth` is `optional` or `required`; beside `off`

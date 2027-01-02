@@ -225,3 +225,133 @@ fn the_check_and_the_pool_share_one_description_of_the_connection() {
         .expect_err("verify-ca is refused");
     assert!(matches!(err, BootError::PgPool(_)), "{err:?}");
 }
+
+// ══════════════════════════════════════════════════════════════════════════
+// W11's sweep knobs (`boot::retention`): two windows with no default and the
+// page cap. Pure: no engine.
+
+fn sweep_env(
+    unset: &'static str,
+    overrides: &'static [(&'static str, &'static str)],
+) -> impl Fn(&str) -> Option<String> {
+    move |key| {
+        if key == unset {
+            return None;
+        }
+        if let Some((_, v)) = overrides.iter().find(|(k, _)| *k == key) {
+            return Some((*v).to_string());
+        }
+        match key {
+            boot::CLAIM_DAYS_KEY | boot::TOMBSTONE_DAYS_KEY => Some("30".into()),
+            boot::PAGES_PER_PASS_KEY => Some("100".into()),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn an_unset_tombstone_window_refuses_naming_the_variable_and_the_chart_key() {
+    let err = boot::retention(sweep_env("RETENTION_TOMBSTONE_DAYS", &[]))
+        .expect_err("no default")
+        .to_string();
+    assert!(err.contains("RETENTION_TOMBSTONE_DAYS"), "{err}");
+    assert!(err.contains("retention.tombstoneDays"), "{err}");
+}
+
+#[test]
+fn an_unset_claim_window_refuses_naming_the_variable_and_the_chart_key() {
+    let err = boot::retention(sweep_env("RETENTION_CLAIM_DAYS", &[]))
+        .expect_err("no default")
+        .to_string();
+    assert!(err.contains("RETENTION_CLAIM_DAYS"), "{err}");
+    assert!(err.contains("retention.claimDays"), "{err}");
+}
+
+#[test]
+fn an_unset_page_cap_refuses_naming_the_variable_and_the_chart_key() {
+    let err = boot::retention(sweep_env("TOMBSTONE_SWEEP_PAGES_PER_PASS", &[]))
+        .expect_err("no default")
+        .to_string();
+    assert!(err.contains("TOMBSTONE_SWEEP_PAGES_PER_PASS"), "{err}");
+    assert!(err.contains("tombstoneSweep.pagesPerPass"), "{err}");
+}
+
+#[test]
+fn each_sweep_knob_refuses_a_value_outside_its_range_by_name() {
+    for (key, chart_key, bad) in [
+        ("RETENTION_TOMBSTONE_DAYS", "retention.tombstoneDays", "0"),
+        (
+            "RETENTION_TOMBSTONE_DAYS",
+            "retention.tombstoneDays",
+            "3651",
+        ),
+        ("RETENTION_CLAIM_DAYS", "retention.claimDays", "1"),
+        ("RETENTION_CLAIM_DAYS", "retention.claimDays", "3651"),
+        (
+            "TOMBSTONE_SWEEP_PAGES_PER_PASS",
+            "tombstoneSweep.pagesPerPass",
+            "0",
+        ),
+        (
+            "TOMBSTONE_SWEEP_PAGES_PER_PASS",
+            "tombstoneSweep.pagesPerPass",
+            "10001",
+        ),
+    ] {
+        let overrides: &'static [(&'static str, &'static str)] =
+            Box::leak(vec![(key, bad)].into_boxed_slice());
+        let err = boot::retention(sweep_env("", overrides))
+            .expect_err("out of range")
+            .to_string();
+        assert!(
+            err.contains(key) && err.contains(chart_key),
+            "{key}={bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn the_sweep_knobs_are_read_as_stated() {
+    let retention = boot::retention(sweep_env(
+        "",
+        &[
+            ("RETENTION_CLAIM_DAYS", "2"),
+            ("RETENTION_TOMBSTONE_DAYS", "1"),
+            ("TOMBSTONE_SWEEP_PAGES_PER_PASS", "10000"),
+        ],
+    ))
+    .expect("in range");
+    assert_eq!(
+        retention,
+        boot::Retention {
+            claim_days: 2,
+            tombstone_days: 1,
+            pages_per_pass: 10_000,
+        }
+    );
+}
+
+/// The real binary, with every other knob stated: an unset
+/// `RETENTION_TOMBSTONE_DAYS` fails the boot, before any engine is reached,
+/// naming the variable and the chart key.
+#[test]
+fn the_binary_refuses_to_boot_without_the_tombstone_window() {
+    let dir = std::env::temp_dir().join(format!("wiki-db-1016-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let password = dir.join("db-password");
+    std::fs::write(&password, "not-a-real-password").expect("password file");
+    let vars: Vec<(String, String)> = support::cleartext_env_for(
+        "fixture_user".to_string(),
+        "engine.example.invalid".to_string(),
+        15432,
+        "fixture_db",
+        &password,
+    )
+    .into_iter()
+    .filter(|(key, _)| key != "RETENTION_TOMBSTONE_DAYS")
+    .collect();
+    let stderr = support::refusal_with_document(&vars, support::FIXTURE);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(stderr.contains("RETENTION_TOMBSTONE_DAYS"), "{stderr}");
+    assert!(stderr.contains("retention.tombstoneDays"), "{stderr}");
+}
