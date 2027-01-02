@@ -10,7 +10,8 @@
 //! `ListWikiPages`); W4 serves update, delete, the two history reads and
 //! `LookupWrite`; W9 keeps a chunk row set per page and serves search and
 //! section reads; the WO10 (f2) forget marker is listed and recorded for
-//! `wiki`'s forget loop (`forget`).
+//! `wiki`'s forget loop (`forget`); W11 sweeps expired claims and erases
+//! expired tombstones (`sweep`).
 
 #![forbid(unsafe_code)]
 
@@ -31,6 +32,7 @@ pub mod section;
 pub mod service;
 pub mod setting;
 pub mod sql;
+pub mod sweep;
 pub mod txn;
 pub mod write;
 

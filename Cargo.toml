@@ -130,6 +130,17 @@ yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.5" }
 # The same major the lock file already holds by way of `yadgar-lifecycle`, so
 # no new crate enters the tree.
 metrics = "0.25"
+# THE RETENTION SWEEPS' LOOP (wiki plan W11, ADR-1721 BGQ8): the shared crate
+# runs the pass on boot and every interval, the READ COMMITTED batch, the
+# 40P01/55P03 policy, the metrics and the shutdown. `src/sweep.rs` supplies only
+# the statements, the specs and the page cap. `postgres` is its PostgreSQL arm
+# (stage BCP). The crate's own `Cargo.toml` says 0.1.0 at every tag; the tag is
+# what pins it. v0.1.10 depends on `yadgar-store` v0.9.7, so the lock holds two
+# store packages until a sweep tag moves to v0.9.8; memory-db's lock holds two
+# as well, and `deny.toml` warns on a duplicate, never refuses it.
+yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.10", features = [
+  "postgres",
+] }
 # `yadgar:wiki:<uuidv7>` (D42): time-ordered, so the keyset on `id` is
 # creation order. The same crate and feature memory-db uses.
 uuid = { version = "1", features = ["v7"] }
@@ -149,6 +160,19 @@ tonic = { version = "0.14", default-features = false, features = ["channel"] }
 # watching. Same crate and same features yadgar-dial uses for the client half of
 # this seam.
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+
+# `yadgar-sweep`'s `Hooks` (run after a batch, so a test can stop a pass after
+# its first batch). A dev-dependency's features never reach the shipped tree.
+yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.10", features = [
+  "postgres",
+  "test-support",
+] }
+# A recorder to read the sweep's counters back. MUST resolve against metrics
+# 0.25, the facade `yadgar-sweep` and `yadgar-telemetry` share.
+metrics-util = { version = "0.21", default-features = false, features = ["debugging"] }
+# `tests/chart_values.rs` reads `chart/values.schema.json` as JSON. Already in
+# the lock file by way of sqlx's `json` feature.
+serde_json = "1"
 
 [lints.rust]
 unsafe_code = "forbid"

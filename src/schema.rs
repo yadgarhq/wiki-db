@@ -25,6 +25,7 @@ pub fn migrations() -> Result<MigrationSet, MigrationError> {
         wiki_page_chunk_bm25(),
         team_id_at_most_96(),
         forget_enqueued_at(),
+        erase_started_at(),
     ])
 }
 
@@ -251,5 +252,26 @@ fn forget_enqueued_at() -> Migration {
         version: 7,
         name: "forget_enqueued_at".into(),
         sql: "ALTER TABLE wiki_page ADD COLUMN forget_enqueued_at TIMESTAMPTZ NULL".into(),
+    }
+}
+
+/// The erase guard (wiki plan W11, Design "Tombstone erasure": "A restore
+/// racing an erase").
+///
+/// NULL until the tombstone sweep's first batch for a page sets it, under the
+/// page's row lock (`crate::sweep`). Every later batch picks that page first,
+/// whatever its forget marker, so a started erase finishes. SD-W2's sync
+/// restore matches only rows whose `erase_started_at` is NULL, so a page being
+/// erased is never revived with part of its history.
+///
+/// - ONE `ADD COLUMN`, nullable with no default, as migration 7: PostgreSQL
+///   rewrites no row and argocd E4 (ADR-1099) admits it.
+/// - No index. The sweep's pick filters on `deleted_at`; an index is a later
+///   migration if the tombstone count ever needs one.
+fn erase_started_at() -> Migration {
+    Migration {
+        version: 8,
+        name: "erase_started_at".into(),
+        sql: "ALTER TABLE wiki_page ADD COLUMN erase_started_at TIMESTAMPTZ NULL".into(),
     }
 }

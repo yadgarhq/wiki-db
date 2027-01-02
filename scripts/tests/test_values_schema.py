@@ -95,6 +95,10 @@ REQUIRED_NO_DEFAULT = {
     # wiki W3 (WO18 (g)): the binary reads PROJECT_VALIDATION_ORG_GRANTS with
     # no default. `mode` is removed (ADR-1785, yaadgaar #1170).
     ("projectValidation", "orgGrants"),
+    # wiki W11 (ADR-1841, ADR-1721): the two sweep windows have no default;
+    # the estate sets them.
+    ("retention", "claimDays"),
+    ("retention", "tombstoneDays"),
 }
 
 # THE TWO MESSAGE SHAPES MEASURED: 3.20.2 and 4.3.0 (this builder's own pair,
@@ -413,7 +417,8 @@ def test_tls_client_auth_absent_is_refused_by_the_schema(tmp_path: Path) -> None
     # `projectValidation` is stated so the root's own `required` (wiki W3)
     # is not the first refusal helm prints.
     values = overlay(
-        'tls:\n  enabled: true\nprojectValidation:\n  orgGrants: "counting"\n',
+        'tls:\n  enabled: true\nprojectValidation:\n  orgGrants: "counting"\n'
+        + RETENTION_STATED,
         tmp_path,
     )
     assert_schema_refuses_client_auth(
@@ -440,6 +445,9 @@ def lint(chart: Path) -> subprocess.CompletedProcess[str]:
 
 
 PROJECT_VALIDATION_STATED = 'projectValidation:\n  orgGrants: "counting"\n'
+# wiki W11 made the root require `retention` too; stated beside
+# `projectValidation` for the same reason.
+RETENTION_STATED = "retention:\n  claimDays: 30\n  tombstoneDays: 30\n"
 
 
 def chart_with_project_validation(tmp_path: Path) -> Path:
@@ -450,7 +458,7 @@ def chart_with_project_validation(tmp_path: Path) -> Path:
     copy = tmp_path / "chart"
     shutil.copytree(CHART, copy)
     values = copy / "values.yaml"
-    values.write_text(values.read_text() + "\n" + PROJECT_VALIDATION_STATED)
+    values.write_text(values.read_text() + "\n" + PROJECT_VALIDATION_STATED + RETENTION_STATED)
     return copy
 
 
@@ -860,6 +868,10 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "server.limits.keepaliveTimeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 600},
     "server.limits.maxHeaderListBytes": {"type": "integer", "minimum": 1024, "maximum": 1048576},
     "server.limits.maxConnectionAgeSeconds": {"type": "integer", "minimum": 1, "maximum": 86400},
+    # wiki W11: the sweep knobs, typed and bounded as task-db's and memory-db's.
+    "retention.claimDays": {"type": "integer", "minimum": 2, "maximum": 3650},
+    "retention.tombstoneDays": {"type": "integer", "minimum": 1, "maximum": 3650},
+    "tombstoneSweep.pagesPerPass": {"type": "integer", "minimum": 1, "maximum": 10000},
 }
 
 # The `server` block has ONE shape in all three -db charts (ADR-1006, yaadgaar
@@ -867,7 +879,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
 # `server.limits` are `type: object`. project-db shipped it first; iam-db and
 # wiki-db joined on purpose, so the three census tables agree.
 BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
-    "": {"required": ["projectValidation", "server"]},
+    "": {"required": ["projectValidation", "retention", "server", "tombstoneSweep"]},
     "database": {
         "type": "object",
         "required": [
@@ -885,6 +897,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
         ],
     },
     "projectValidation": {"type": "object", "required": ["orgGrants"]},
+    "retention": {"type": "object", "required": ["claimDays", "tombstoneDays"]},
+    "tombstoneSweep": {"type": "object", "required": ["pagesPerPass"]},
     "server": {"type": "object", "required": ["limits"]},
     "server.limits": {
         "type": "object",

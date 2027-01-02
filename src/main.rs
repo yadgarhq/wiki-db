@@ -103,6 +103,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         schedule,
         project_arm,
     } = configure()?;
+    let retention = boot::retention(|key| std::env::var(key).ok()).map_err(|e| e.to_string())?;
 
     // 1. PROBE and 2. MIGRATE, in that order and neither optional. The whole of
     //    D7 and of the migration refusal is in `probe_and_migrate`.
@@ -119,6 +120,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // W9's chunk backfill, after the exporter so its gauge is seen; never awaited.
     tokio::spawn(yadgar_wiki_db::backfill::on_boot(pool.clone()));
+    yadgar_wiki_db::sweep::start(&pool, &retention)?; // W11, after the exporter too
 
     let addr: SocketAddr = parse_listen_addr("LISTEN", &env_required("LISTEN")?)?;
 
@@ -131,10 +133,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     //
     // The behaviour is `yadgar_lifecycle::shutdown`'s; `boot::shutdown` is the
     // three lines that turn its `io::Error` into a `BootError`, so this line
-    // reads and fails exactly as it did.
-    //
-    // Stringified like every other refusal in this function, for the reason
-    // given above.
+    // reads and fails exactly as it did, stringified like every other refusal.
     let signals = boot::shutdown().map_err(|e| e.to_string())?;
     let incoming = boot::bind(addr).await?; // bound BEFORE the line below: boot::bind
 
