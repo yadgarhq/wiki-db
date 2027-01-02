@@ -135,7 +135,7 @@ metrics = "0.25"
 # 40P01/55P03 policy, the metrics and the shutdown. `src/sweep.rs` supplies only
 # the statements, the specs and the page cap. `postgres` is its PostgreSQL arm
 # (stage BCP). The crate's own `Cargo.toml` says 0.1.0 at every tag; the tag is
-# what pins it. v0.1.10 depends on `yadgar-store` v0.9.7, so the lock holds two
+# what pins it. v0.1.11 depends on `yadgar-store` v0.9.7, so the lock holds two
 # store packages until a sweep tag moves to v0.9.8; memory-db's lock holds two
 # as well, and `deny.toml` warns on a duplicate, never refuses it.
 yadgar-sweep = { git = "https://github.com/yadgarhq/sweep.git", tag = "v0.1.11", features = [

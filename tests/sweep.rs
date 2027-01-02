@@ -410,11 +410,11 @@ fn the_sweep_links_yadgar_sweep_at_its_tag_and_builds_no_grpc_client() {
         .find(|p| p.contains("name = \"yadgar-sweep\""))
         .expect("yadgar-sweep is in the lock file");
     assert!(
-        entry.contains("source = \"git+https://github.com/yadgarhq/sweep.git?tag=v0.1.10#"),
+        entry.contains("source = \"git+https://github.com/yadgarhq/sweep.git?tag=v0.1.11#"),
         "{entry}"
     );
     let manifest = std::fs::read_to_string(format!("{root}/Cargo.toml")).expect("manifest");
-    assert!(manifest.contains("sweep.git\", tag = \"v0.1.10\""));
+    assert!(manifest.contains("sweep.git\", tag = \"v0.1.11\""));
 
     let source = std::fs::read_to_string(format!("{root}/src/sweep.rs")).expect("sweep.rs");
     let code: String = source
