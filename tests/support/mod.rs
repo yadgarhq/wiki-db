@@ -397,6 +397,13 @@ pub fn cleartext_env_for(
             "PROJECT_VALIDATION_ORG_GRANTS".to_string(),
             "counting".to_string(),
         ),
+        // W11's sweep knobs: two windows with no default, and the page cap.
+        ("RETENTION_CLAIM_DAYS".to_string(), "30".to_string()),
+        ("RETENTION_TOMBSTONE_DAYS".to_string(), "30".to_string()),
+        (
+            "TOMBSTONE_SWEEP_PAGES_PER_PASS".to_string(),
+            "100".to_string(),
+        ),
         // THE FIVE LISTENER LIMITS (ADR-1006, yaadgaar #218). The library has no
         // default for any of them, so the binary refuses to boot when one is
         // absent. These are the chart's shipped defaults.

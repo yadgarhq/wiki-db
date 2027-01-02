@@ -330,3 +330,28 @@ fn the_sweep_knobs_are_read_as_stated() {
         }
     );
 }
+
+/// The real binary, with every other knob stated: an unset
+/// `RETENTION_TOMBSTONE_DAYS` fails the boot, before any engine is reached,
+/// naming the variable and the chart key.
+#[test]
+fn the_binary_refuses_to_boot_without_the_tombstone_window() {
+    let dir = std::env::temp_dir().join(format!("wiki-db-1016-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let password = dir.join("db-password");
+    std::fs::write(&password, "not-a-real-password").expect("password file");
+    let vars: Vec<(String, String)> = support::cleartext_env_for(
+        "fixture_user".to_string(),
+        "engine.example.invalid".to_string(),
+        15432,
+        "fixture_db",
+        &password,
+    )
+    .into_iter()
+    .filter(|(key, _)| key != "RETENTION_TOMBSTONE_DAYS")
+    .collect();
+    let stderr = support::refusal_with_document(&vars, support::FIXTURE);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(stderr.contains("RETENTION_TOMBSTONE_DAYS"), "{stderr}");
+    assert!(stderr.contains("retention.tombstoneDays"), "{stderr}");
+}
