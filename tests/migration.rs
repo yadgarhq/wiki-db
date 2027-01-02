@@ -141,9 +141,9 @@ async fn insert_claim(pool: &PgPool, key: &str) -> Result<(), sqlx::Error> {
 /// W2 criterion 1, and W9: migrations apply on an empty database and the four
 /// tables exist.
 #[tokio::test]
-async fn an_empty_database_boots_to_migration_8_with_the_four_tables() {
+async fn an_empty_database_boots_to_migration_10_with_the_four_tables() {
     let w = World::fresh("wiki_db_migration_boot").await;
-    assert_eq!(w.applied, 8, "migrations 1-8 apply, and no other");
+    assert_eq!(w.applied, 10, "migrations 1-10 apply, and no other");
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT table_name::text FROM information_schema.tables \
          WHERE table_schema = current_schema() \
@@ -555,11 +555,11 @@ async fn a_second_migrate_applies_nothing() {
     )
     .await
     .expect("migrate again");
-    assert_eq!(again, 8);
+    assert_eq!(again, 10);
 }
 
 /// No migration creates an extension (the chart does, ADR-1821), and only
-/// migrations 4 and 5 are W9's: migrations 1 to 3 and 6 to 8 hold no chunk table
+/// migrations 4 and 5 are W9's: migrations 1 to 3 and 6 to 10 hold no chunk table
 /// and no text index (plan, Schema 5).
 #[test]
 fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
@@ -576,7 +576,7 @@ fn no_migration_creates_an_extension_and_only_4_and_5_are_w9s() {
         assert_eq!(w9, (4..=5).contains(&m.version), "migration {}", m.version);
         seen += 1;
     }
-    assert_eq!(seen, 8, "the scan read every migration");
+    assert_eq!(seen, 10, "the scan read every migration");
 }
 
 /// WO10 (f2), yaadgaar #1505: migration 7 adds `wiki_page.forget_enqueued_at`,
@@ -627,4 +627,84 @@ async fn erase_started_at_is_a_nullable_timestamptz_that_starts_null() {
             .await
             .expect("read");
     assert!(null);
+}
+
+/// The index definition of `index` on `table`, or None when there is none.
+async fn index_def(pool: &PgPool, table: &str, index: &str) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT indexdef FROM pg_indexes \
+         WHERE schemaname = current_schema() AND tablename = $1 AND indexname = $2",
+    )
+    .bind(table)
+    .bind(index)
+    .fetch_optional(pool)
+    .await
+    .expect("pg_indexes")
+}
+
+/// Migration 9 (yaadgaar #1548): the tombstone sweep's pick filters on
+/// `deleted_at < $1`, so it reads an index. A plain btree with no `WHERE`, the
+/// shape argocd's E4 classifier admits as class B.
+#[tokio::test]
+async fn migration_9_indexes_deleted_at() {
+    let w = World::fresh("wiki_db_migration_deleted_at_index").await;
+    let def = index_def(&w.pool, "wiki_page", "wiki_page_deleted_at")
+        .await
+        .expect("wiki_page_deleted_at exists");
+    assert!(
+        def.ends_with("USING btree (deleted_at)"),
+        "a plain btree on deleted_at alone: {def}"
+    );
+}
+
+/// Migration 10 (yaadgaar #1548): the claim sweep's `created_at < $1` reads an
+/// index. The sweep filters on no other column.
+#[tokio::test]
+async fn migration_10_indexes_wiki_write_created_at() {
+    let w = World::fresh("wiki_db_migration_wiki_write_index").await;
+    let def = index_def(&w.pool, "wiki_write", "wiki_write_created_at")
+        .await
+        .expect("wiki_write_created_at exists");
+    assert!(
+        def.ends_with("USING btree (created_at)"),
+        "a plain btree on created_at alone: {def}"
+    );
+}
+
+/// The plan of a sweep statement with a sequential scan forbidden, as text.
+/// `$1` is the cutoff and `$2` the batch size; literals stand in for them, so
+/// the planner sees constants. An empty table's planner picks a sequential scan
+/// whatever indexes exist, so the test forbids it: the plan then names an index
+/// only when the statement can use one.
+async fn plan_without_seqscan(pool: &PgPool, statement: &str) -> String {
+    let sql = statement
+        .replace("$1", "now() - interval '30 days'")
+        .replace("$2", "10");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut *tx)
+        .await
+        .expect("set");
+    let lines: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+        .fetch_all(&mut *tx)
+        .await
+        .expect("explain");
+    tx.rollback().await.expect("rollback");
+    lines.join("\n")
+}
+
+/// The tombstone pick reads `wiki_page_deleted_at`, not the table.
+#[tokio::test]
+async fn the_tombstone_pick_can_use_the_deleted_at_index() {
+    let w = World::fresh("wiki_db_migration_pick_plan").await;
+    let plan = plan_without_seqscan(&w.pool, yadgar_wiki_db::sweep::PICK_STATEMENT).await;
+    assert!(plan.contains("wiki_page_deleted_at"), "{plan}");
+}
+
+/// The claim sweep's inner select reads `wiki_write_created_at`.
+#[tokio::test]
+async fn the_claim_sweep_can_use_the_created_at_index() {
+    let w = World::fresh("wiki_db_migration_claim_plan").await;
+    let plan = plan_without_seqscan(&w.pool, yadgar_wiki_db::sweep::CLAIM_STATEMENT).await;
+    assert!(plan.contains("wiki_write_created_at"), "{plan}");
 }

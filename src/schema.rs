@@ -26,6 +26,8 @@ pub fn migrations() -> Result<MigrationSet, MigrationError> {
         team_id_at_most_96(),
         forget_enqueued_at(),
         erase_started_at(),
+        wiki_page_deleted_at_index(),
+        wiki_write_created_at_index(),
     ])
 }
 
@@ -266,12 +268,39 @@ fn forget_enqueued_at() -> Migration {
 ///
 /// - ONE `ADD COLUMN`, nullable with no default, as migration 7: PostgreSQL
 ///   rewrites no row and argocd E4 (ADR-1099) admits it.
-/// - No index. The sweep's pick filters on `deleted_at`; an index is a later
-///   migration if the tombstone count ever needs one.
+/// - No index here. Migration 9 adds the one the sweep's pick reads.
 fn erase_started_at() -> Migration {
     Migration {
         version: 8,
         name: "erase_started_at".into(),
         sql: "ALTER TABLE wiki_page ADD COLUMN erase_started_at TIMESTAMPTZ NULL".into(),
+    }
+}
+
+/// The tombstone sweep's index (yaadgaar #1548): the pick's `deleted_at < $1`
+/// reads it instead of the table. ONE statement, one plain btree.
+///
+/// - NOT a partial index (`WHERE deleted_at IS NOT NULL`). argocd's E4
+///   classifier admits `CREATE INDEX ... USING btree (column)` as class B and
+///   refuses `WHERE`, so a partial index would need a human gate (as memory-db
+///   migration 10, yaadgaar #1432). The plain index also holds a NULL entry per
+///   live page; a range scan on `deleted_at < $1` skips them.
+/// - Not `CONCURRENTLY`: `yadgar-store` runs each migration in a transaction.
+fn wiki_page_deleted_at_index() -> Migration {
+    Migration {
+        version: 9,
+        name: "wiki_page_deleted_at_index".into(),
+        sql: "CREATE INDEX wiki_page_deleted_at ON wiki_page USING btree (deleted_at)".into(),
+    }
+}
+
+/// The claim sweep's index (yaadgaar #1548): the sweep's `created_at < $1`
+/// reads it instead of the table. The sweep filters on no other column, so the
+/// key is `created_at` alone. ONE statement, one plain btree (E4 class B).
+fn wiki_write_created_at_index() -> Migration {
+    Migration {
+        version: 10,
+        name: "wiki_write_created_at_index".into(),
+        sql: "CREATE INDEX wiki_write_created_at ON wiki_write USING btree (created_at)".into(),
     }
 }

@@ -15,7 +15,7 @@
 use yadgar_store::migrate::Migration;
 use yadgar_wiki_db::schema;
 
-const FROZEN: [(u64, &str, &str); 8] = [
+const FROZEN: [(u64, &str, &str); 10] = [
     (
         1,
         "create_wiki_page",
@@ -55,6 +55,16 @@ const FROZEN: [(u64, &str, &str); 8] = [
         8,
         "erase_started_at",
         "77f65f1f94922b066e715a0484d5e7d5438fa05973d5adaa62ce5e314fc0a69f",
+    ),
+    (
+        9,
+        "wiki_page_deleted_at_index",
+        "0f7c3fa167a6e8c6ce1ef077dbc59d1d721d7ffaf41e79295a35ea05bad2de0e",
+    ),
+    (
+        10,
+        "wiki_write_created_at_index",
+        "4322f648e13a9b5a3ea0ca4d6f5244d72ad933db6d91cf4c60c156b151cc3ab5",
     ),
 ];
 
